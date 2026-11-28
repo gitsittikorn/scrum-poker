@@ -18,6 +18,11 @@ const {
 // Pure link extraction + dedup helpers (req 15) — no deps, unit-testable
 const { taskLinks } = require("./links");
 
+// Server-side authorization (ROUND 2) — verify Firebase ID token + room membership
+// ก่อนเข้า ClickUp routes (env-gated: CLICKUP_REQUIRE_AUTH=1 — default off ไว้ก่อน
+// เพื่อไม่พัง local dev / existing tests / การ deploy เดิม)
+const { createClickUpAuthMiddleware } = require("./permission");
+
 // ฐาน URL ของ ClickUp API — override ผ่าน env ได้เพื่อชี้ไปที่ mock server
 // ใน integration test (backend/test/) โดย prod/local ใช้ค่าจริงเหมือนเดิม
 const CLICKUP_BASE = process.env.CLICKUP_API_BASE || "https://api.clickup.com/api/v2";
@@ -30,6 +35,8 @@ const clickup = axios.create({
 const app = express();
 app.use(express.json());
 app.use(cors({ origin: CORS_ORIGIN.split(",").map((s) => s.trim()) }));
+// ตรวจสิทธิ์ก่อนเข้า ClickUp routes (ปิดอยู่ = ผ่านหมดตามพฤติกรรมเดิม + เตือนใน log)
+app.use("/api/clickup", createClickUpAuthMiddleware());
 
 // ── helpers ─────────────────────────────────────────────────────────────
 

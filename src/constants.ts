@@ -40,6 +40,19 @@ export const APP_VERSION = "2026-11-17-v1";
  *  (Wheel/TQM1/TQM2/admin ใช้ฟอร์มเดิม — ไม่ต้องเลือก) */
 export const REAL_NAME_ROOMS = ["Kitsune", "Phoenix", "UXUI", "Cold", "ColdJiab", "Raiju"];
 
+/** ห้องจริงทั้งหมดที่ระบบรู้จัก (super admin panel + permission per-room ใช้ร่วมกัน)
+ *  code = Firebase room ID จริง (ห้ามใช้ label เป็น key) */
+export const ROOM_OPTIONS: { code: string; label: string }[] = [
+  { code: "Kitsune", label: "🦊 Kitsune" },
+  { code: "Phoenix", label: "🔥 Phoenix" },
+  { code: "UXUI", label: "🎨 UX/UI" },
+  { code: "Cold", label: "❄️ ห้องเย็น" },
+  { code: "ColdJiab", label: "🧊 ห้องเย็นเจี๊ยบ" },
+  { code: "Raiju", label: "⚡ Raiju" },
+  { code: "TQM1", label: "🏢 TQM 1" },
+  { code: "TQM2", label: "🏢 TQM 2" },
+];
+
 /** ลำดับคอลัมน์ใน super admin tab Member — เรียงตามตัวอักษร a-z ของ label
  *  (Dev, Monkey King, PO, QA, Team, UX/UI) โดย Dev ถูกยกไปแถวล่างด้วย CSS
  *  (.member-col--dev) กันแถวบนยาวเกิน —

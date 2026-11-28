@@ -13,7 +13,7 @@
  * renderTaskBanner ของไฟล์นี้ใน updateUI) — logic reset รอบโหวตที่ใช้ร่วมกัน
  * อยู่ที่ roomReset.ts (ไฟล์กลาง ไม่พึ่ง voting/clickup)
  */
-import { db, get, orderByKey, push, query, ref, remove, serverTimestamp, set, update } from "./firebase";
+import { auth as firebaseAuth, db, get, orderByKey, push, query, ref, remove, serverTimestamp, set, update } from "./firebase";
 import {
   btnClickupClear,
   btnClickupResolve,
@@ -41,7 +41,8 @@ import { sendSystemMessage } from "./chat";
 import { buildGroomingComment, dedupeTaskLinks, formatDateTime, parseRange, rangeFor, safeHttpUrl, unanimousFor } from "./utils";
 import { FEATURES } from "./config";
 import { ADMIN_ROOM } from "./constants";
-import { isRoomAdmin, state } from "./state";
+import { state } from "./state";
+import { can } from "./permissions/session";
 import { buildRoundResetUpdates, resetLocalVoteUi } from "./roomReset";
 import type { ActiveTask, GroomMode, RoomData, TaskHistoryEntry, TaskLink, User } from "./types";
 
@@ -70,6 +71,19 @@ type SaveResult = {
  *  ป้องกัน bundle ที่ bake "undefined/api/..." แบบเงียบ ๆ แบบที่เคยเกิด */
 const BACKEND_URL = import.meta.env.VITE_BACKEND_URL ?? "";
 
+/** ข้อมูลยืนยันตัวตนส่วน backend (ROUND 2 §10) — Firebase ID token (anonymous auth
+ *  = ยืนยัน session uid ไม่ใช่ตัวบุคคล) + ห้องปัจจุบัน · backend เปิด
+ *  CLICKUP_REQUIRE_AUTH=1 เมื่อไหร่จะใช้ตัวนี้ตรวจ membership ฝั่ง server
+ *  (ปิดอยู่ = ส่งไปก่อนไม่มีผลอะไร — เตรียมทางไว้) */
+async function authBlock(): Promise<Record<string, unknown>> {
+  const idToken = (await firebaseAuth.currentUser?.getIdToken().catch(() => null)) ?? null;
+  return {
+    idToken,
+    roomId: state.currentRoom,
+    uid: state.currentUser?.uid ?? null,
+  };
+}
+
 /** POST เล็ก ๆ ไป backend — แปลง HTTP error เป็น message ภาษาไทยสำหรับ toast */
 async function api<T>(path: string, body: Record<string, unknown>): Promise<T> {
   let res: Response;
@@ -77,7 +91,7 @@ async function api<T>(path: string, body: Record<string, unknown>): Promise<T> {
     res = await fetch(`${BACKEND_URL}${path}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
+      body: JSON.stringify({ ...body, auth: await authBlock() }),
     });
   } catch {
     throw new Error("เชื่อมต่อ backend ไม่ได้ (ต้องรัน backend ก่อน)");
@@ -210,25 +224,31 @@ export function renderTaskBanner(task: ActiveTask | null, groomMode: GroomMode =
   updateNoNeedDevCheckbox(task);
   updateNoNeedUxCheckbox(task);
   updateHotFixCheckbox(task);
-  // req 16 — checkbox ทั้งสองเห็นเฉพาะ admin ของห้อง (PO + deputy ตาม isRoomAdmin:
-  // ตรวจ uid จาก PO_DEPUTY_UIDS ก่อน แล้ว realName จาก member list — ไม่ใช้ชื่อที่แสดง)
-  noNeedToggles.classList.toggle("hidden", !isRoomAdmin());
-  // ซ่อนทั้งอันเมื่อปิด flag / ไม่มี task และไม่ใช่ admin ของห้อง (PO + deputy)
-  clickupBanner.classList.toggle("hidden", !isRoomAdmin() && !task);
-  // input ดึงการ์ด — admin ของห้อง (PO + deputy เช่น Dev Cing) ดึงการ์ดได้เหมือน PO
+  // req 16 — checkbox เห็นเฉพาะผู้มีสิทธิ์อย่างน้อย 1 อย่าง (permission engine —
+  // PO ตาม template โดย default · super admin มอบ/จำกัดรายคนได้)
+  const anyGroomingPerm =
+    can("grooming_no_need_task") ||
+    can("grooming_no_need_test") ||
+    can("grooming_no_need_dev") ||
+    can("grooming_no_need_ux") ||
+    can("grooming_hot_fix");
+  noNeedToggles.classList.toggle("hidden", !anyGroomingPerm);
+  // ซ่อนทั้งอันเมื่อปิด flag / ไม่มี task และไม่มีสิทธิ์ดึงการ์ด
+  clickupBanner.classList.toggle("hidden", !can("clickup_fetch_task") && !task);
+  // input ดึงการ์ด — ผู้มีสิทธิ์ clickup_fetch_task
   // input ผู้ใช้กำลังพิมพ์อยู่ — ห้ามแตะ value ในนี้ ไม่งั้นโดนเคลียร์ทุก room tick
-  clickupInputRow.classList.toggle("hidden", !isRoomAdmin());
-  btnClickupClear.classList.toggle("hidden", !task);
+  clickupInputRow.classList.toggle("hidden", !can("clickup_fetch_task"));
+  btnClickupClear.classList.toggle("hidden", !task || !can("clickup_clear_task"));
 
-  // แถวโหมด: toggle เฉพาะ admin ของห้อง (PO + deputy — สลับโหมดเหมือน PO ทุกอย่าง)
+  // แถวโหมด: toggle เฉพาะผู้มีสิทธิ์ grooming_change_mode
   // badge ตอน pre สำหรับสมาชิกทั่วไป · ปุ่ม History เห็นทุกคน
   groomModeRow.classList.remove("hidden");
-  groomModeControls.classList.toggle("hidden", !isRoomAdmin());
-  if (isRoomAdmin()) {
+  groomModeControls.classList.toggle("hidden", !can("grooming_change_mode"));
+  if (can("grooming_change_mode")) {
     btnGroomModePre.classList.toggle("active", groomMode === "pre");
     btnGroomModeGroom.classList.toggle("active", groomMode === "groom");
   }
-  groomModeBadge.classList.toggle("hidden", isRoomAdmin() || groomMode !== "pre");
+  groomModeBadge.classList.toggle("hidden", can("grooming_change_mode") || groomMode !== "pre");
 
   if (task) {
     clickupTaskRow.classList.remove("hidden");
@@ -254,7 +274,7 @@ let taskReminderScrolled = false;
 let lastReminderRoomData: RoomData | null = null;
 
 /** แถบ "ยังไม่ได้เลือกการ์ด — กรุณาดึง Task จาก ClickUp ก่อนดำเนินการโหวต"
- *  แสดงเฉพาะ admin ของห้อง (PO + deputy เช่น Dev Cing — ตาม isRoomAdmin)
+ *  แสดงเฉพาะผู้มีสิทธิ์ดึง task (permission engine — clickup_fetch_task)
  *  สมาชิกทั่วไปไม่เห็น (banner ถูกซ่อนอยู่แล้วสำหรับ non-admin ที่ไม่มี task)
  *  แสดงตั้งแต่ยังไม่มี task (จะได้ดึงก่อนเริ่มโหวต) และเน้นย้ำเมื่อมีคนเริ่มโหวต
  *  PO ดึงการ์ดแล้ว = แถบหายทันที (real-time ผ่าน room tick)
@@ -266,17 +286,18 @@ export function updateTaskRequiredReminder(roomData: RoomData): void {
   // sync ค่าจากห้อง → เครื่องนี้ (เฉพาะ admin): checkbox และ state mirror ค่าเดียวกันทั้งห้อง
   // ยึดค่าห้องเฉพาะเมื่อมาเป็น boolean ชัด ๆ — undefined = ยังไม่เคยติ๊กในห้องนี้ หรือ write
   // ของเครื่องเรายังไม่ propagation → ยึด state ในเครื่องไปก่อน กันแถบกะพริบตอนห้องนิ่ง
-  if (isRoomAdmin() && typeof roomData.noNeedTask === "boolean") {
+  if (can("grooming_no_need_task") && typeof roomData.noNeedTask === "boolean") {
     const synced = roomData.noNeedTask;
     if (noNeedTaskCheckbox.checked !== synced) noNeedTaskCheckbox.checked = synced;
     state.noNeedTask = synced;
   }
   if (!el) return;
+  // เตือนเฉพาะผู้มีสิทธิ์ดึง task (คนที่ดึงไม่ได้ไม่มีอะไรต้องทำกับแถบนี้)
   const active =
     FEATURES.clickup &&
     !state.isWheelRoom &&
     state.currentRoom !== ADMIN_ROOM &&
-    isRoomAdmin() &&
+    can("clickup_fetch_task") &&
     !state.noNeedTask &&
     !roomData.activeTask &&
     !roomData.revealed &&
@@ -301,7 +322,7 @@ export function updateTaskRequiredReminder(roomData: RoomData): void {
  *  ค่าจริงจะมายืนยันทาง room tick ตามหลังเสมอ
  *  req 16 — เปลี่ยนสถานะได้เฉพาะ admin ของห้อง (กันเรียกจากผู้ไม่มีสิทธิ์/console) */
 export function setNoNeedTask(checked: boolean): void {
-  if (!isRoomAdmin()) return;
+  if (!can("grooming_no_need_task")) return;
   state.noNeedTask = checked;
   if (state.currentRoom) {
     // sync ทั้งห้อง — เขียนเฉพาะ field เดียว ไม่แตะ task/โหวต
@@ -322,16 +343,17 @@ export function setNoNeedTask(checked: boolean): void {
 /** sync กลางของ checkbox ที่ผูกกับ task ปัจจุบัน (No Need Test / Dev / UX/UI / Hot Fix):
  *  มี task (ดึงสำเร็จ) → enabled + checked ตาม flag ของห้อง (mirror ใน state)
  *  ไม่มี task (ยังไม่ดึง/ถูกล้าง/reset หลังบันทึก) → unchecked + disabled
- *  ใช้ได้เฉพาะ admin ของห้อง: คนอื่นถูก force unchecked + disabled ทุก tick
- *  (แม้จะแก้ DOM มือผ่าน devtools ก็ถูกรีเซ็ตกลับ) */
+ *  ใช้ได้เฉพาะผู้มีสิทธิ์ราย checkbox (permission engine): คนอื่นถูก force
+ *  unchecked + disabled ทุก tick (แม้จะแก้ DOM มือผ่าน devtools ก็ถูกรีเซ็ตกลับ) */
 function syncTaskCheckbox(
   box: HTMLInputElement,
   mirror: boolean,
-  task: ActiveTask | null
+  task: ActiveTask | null,
+  allowed: boolean,
 ): void {
-  const admin = isRoomAdmin();
-  box.disabled = !admin || !task;
-  if (!admin || !task) box.checked = false;
+  const usable = allowed && !!task;
+  box.disabled = !usable;
+  if (!usable) box.checked = false;
   else if (box.checked !== mirror) {
     box.checked = mirror;
   }
@@ -339,22 +361,22 @@ function syncTaskCheckbox(
 
 /** req 14 — sync สถานะ checkbox No Need Test ตาม task + flag ของห้อง (ทุก tick) */
 export function updateNoNeedTestCheckbox(task: ActiveTask | null): void {
-  syncTaskCheckbox(noNeedTestCheckbox, state.noNeedTest, task);
+  syncTaskCheckbox(noNeedTestCheckbox, state.noNeedTest, task, can("grooming_no_need_test"));
 }
 
 /** "No Need Dev" — sync ตาม task + flag ของห้อง (same pattern กับ No Need Test) */
 export function updateNoNeedDevCheckbox(task: ActiveTask | null): void {
-  syncTaskCheckbox(noNeedDevCheckbox, state.noNeedDev, task);
+  syncTaskCheckbox(noNeedDevCheckbox, state.noNeedDev, task, can("grooming_no_need_dev"));
 }
 
 /** "No Need UX/UI" — sync ตาม task + flag ของห้อง (same pattern กับ No Need Test) */
 export function updateNoNeedUxCheckbox(task: ActiveTask | null): void {
-  syncTaskCheckbox(noNeedUxCheckbox, state.noNeedUx, task);
+  syncTaskCheckbox(noNeedUxCheckbox, state.noNeedUx, task, can("grooming_no_need_ux"));
 }
 
 /** "Hot Fix" — sync สถานะ checkbox ตาม task + flag ของห้อง (same pattern กับ No Need Test) */
 export function updateHotFixCheckbox(task: ActiveTask | null): void {
-  syncTaskCheckbox(hotFixCheckbox, state.hotFix, task);
+  syncTaskCheckbox(hotFixCheckbox, state.hotFix, task, can("grooming_hot_fix"));
 }
 
 /** req 14 — สถานะ checkbox No Need Test ณ เวลาเรียก (อ่านสดจาก DOM ตอนกดบันทึกจริง
@@ -378,9 +400,10 @@ async function toggleNoNeedRole(
   flagKey: "noNeedTest" | "noNeedDev" | "noNeedUx",
   role: "qa" | "dev" | "ux",
   label: string,
-  checked: boolean
+  checked: boolean,
+  permKey: "grooming_no_need_test" | "grooming_no_need_dev" | "grooming_no_need_ux",
 ): Promise<void> {
-  if (!isRoomAdmin() || !state.currentRoom) return;
+  if (!can(permKey) || !state.currentRoom) return;
   const updates: Record<string, unknown> = { [flagKey]: checked };
   if (checked) {
     const snap = await get(ref(db, `rooms/${state.currentRoom}/users`));
@@ -400,24 +423,24 @@ async function toggleNoNeedRole(
 
 /** toggle "No Need Test" — ตัด QA ออกจากรอบนี้ */
 export async function handleNoNeedTestToggle(checked: boolean): Promise<void> {
-  await toggleNoNeedRole("noNeedTest", "qa", "No Need Test", checked);
+  await toggleNoNeedRole("noNeedTest", "qa", "No Need Test", checked, "grooming_no_need_test");
 }
 
 /** toggle "No Need Dev" — ตัด Dev ออกจากรอบนี้ (ไม่ติด tag ตอนบันทึก) */
 export async function handleNoNeedDevToggle(checked: boolean): Promise<void> {
-  await toggleNoNeedRole("noNeedDev", "dev", "No Need Dev", checked);
+  await toggleNoNeedRole("noNeedDev", "dev", "No Need Dev", checked, "grooming_no_need_dev");
 }
 
 /** toggle "No Need UX/UI" — ตัด UX/UI ออกจากรอบนี้ (ไม่มีผลกับ ClickUp) */
 export async function handleNoNeedUxToggle(checked: boolean): Promise<void> {
-  await toggleNoNeedRole("noNeedUx", "ux", "No Need UX/UI", checked);
+  await toggleNoNeedRole("noNeedUx", "ux", "No Need UX/UI", checked, "grooming_no_need_ux");
 }
 
 /** toggle "Hot Fix" โดย admin — sync ทั้งห้อง (rooms/{roomId}/hotFix)
  *  อิสระจาก No Need Test (เลือกอย่างเดียว/ทั้งคู่ก็ได้) ไม่แตะโหวตใคร
  *  ผลคือตอนบันทึก Point ระบบจะติด tag "hot fix" บนการ์ด ClickUp */
 export async function handleHotFixToggle(checked: boolean): Promise<void> {
-  if (!isRoomAdmin() || !state.currentRoom) return;
+  if (!can("grooming_hot_fix") || !state.currentRoom) return;
   try {
     await update(ref(db, `rooms/${state.currentRoom}`), { hotFix: checked });
   } catch {
@@ -509,8 +532,8 @@ async function trimTaskHistory(): Promise<void> {
 }
 
 export async function handleResolveClickUp(): Promise<void> {
-  // deputy (เช่น Dev Cing) ดึงการ์ดได้เหมือน PO — ใช้สิทธิ์ admin ของห้อง
-  if (!isRoomAdmin() || !state.currentRoom) return;
+  // ผู้มีสิทธิ์ clickup_fetch_task เดินการ์ดได้ (PO ตาม template + ผู้ได้รับมอบ)
+  if (!can("clickup_fetch_task") || !state.currentRoom) return;
   const input = clickupUrlInput.value.trim();
   if (!input) {
     showToast("⚠️ วางลิงก์ ClickUp task ก่อน");
@@ -537,8 +560,8 @@ export async function handleResolveClickUp(): Promise<void> {
 }
 
 export async function handleClearClickUpTask(): Promise<void> {
-  // deputy เคลียร์การ์ดที่ดึงได้เหมือน PO — ใช้สิทธิ์ admin ของห้อง
-  if (!isRoomAdmin() || !state.currentRoom) return;
+  // ผู้มีสิทธิ์ clickup_clear_task เคลียร์การ์ดได้
+  if (!can("clickup_clear_task") || !state.currentRoom) return;
   try {
     // เคลียร์ task = จบรอบ → reset ข้อมูลรอบโหวตทันทีใน update เดียว (atomic):
     // โหวตคนทุกคน + revealed/locked/ลำโพง กลับสถานะว่าง พร้อม No Need Test /
@@ -562,10 +585,10 @@ export async function handleClearClickUpTask(): Promise<void> {
   showToast("🧹 เคลียร์ task แล้ว — reset รอบโหวต");
 }
 
-/** admin ของห้อง (PO + deputy เช่น Dev Cing) สลับโหมด groom/pre — เก็บใน Firebase
+/** ผู้มีสิทธิ์ grooming_change_mode สลับโหมด groom/pre — เก็บใน Firebase
  *  ทุกคนเห็น real-time (ไม่ auto สลับกลับ) */
 export async function handleSetGroomMode(mode: GroomMode): Promise<void> {
-  if (!isRoomAdmin() || !state.currentRoom) return;
+  if (!can("grooming_change_mode") || !state.currentRoom) return;
   try {
     await update(ref(db, `rooms/${state.currentRoom}`), { groomMode: mode });
   } catch (err) {
@@ -593,9 +616,9 @@ function formatHistoryDuration(entry: TaskHistoryEntry): string {
 /** กัน PO กด "นำมา Groom ใหม่" หลายแถวพร้อมกัน (duplicate history + task เขียบทับกัน) */
 let historyReuseInFlight = false;
 
-/** admin ของห้อง (PO + deputy) — กดแล้ว re-resolve task เก่าให้เป็น task ปัจจุบัน (ได้ข้อมูลสดจาก ClickUp) */
+/** ผู้มีสิทธิ์ clickup_regroom_task — กดแล้ว re-resolve task เก่าให้เป็น task ปัจจุบัน (ได้ข้อมูลสดจาก ClickUp) */
 async function handleReuseHistoryTask(entry: TaskHistoryEntry, btn: HTMLButtonElement): Promise<void> {
-  if (!isRoomAdmin() || !state.currentRoom || historyReuseInFlight) return;
+  if (!can("clickup_regroom_task") || !state.currentRoom || historyReuseInFlight) return;
   historyReuseInFlight = true;
   btn.disabled = true;
   btn.textContent = "…กำลังดึง";
@@ -735,7 +758,7 @@ export async function openTaskHistory(): Promise<void> {
     name.className = "task-history-name";
     name.textContent = "Task";
     row.append(no, time, name);
-    if (isRoomAdmin()) {
+    if (can("clickup_regroom_task")) {
       // spacer กว้างเท่าปุ่ม reuse — จัดหัวคอลัมน์หลังจากนี้ให้ตรงแถวข้อมูล (มองไม่เห็น ไม่กดได้)
       const reuseSpacer = document.createElement("span");
       reuseSpacer.className = "btn-task-history-reuse task-history-spacer";
@@ -794,7 +817,7 @@ export async function openTaskHistory(): Promise<void> {
     }
 
     row.append(noEl, time, nameCell);
-    if (isRoomAdmin()) {
+    if (can("clickup_regroom_task")) {
       const reuse = document.createElement("button");
       reuse.type = "button";
       reuse.className = "btn btn-task-history-reuse";
@@ -874,7 +897,7 @@ export async function openTaskHistory(): Promise<void> {
     labelEl.textContent = label;
     labelEl.title = title;
     row.append(emptyNo, emptyTime, labelEl);
-    if (isRoomAdmin()) {
+    if (can("clickup_regroom_task")) {
       // spacer กว้างเท่าปุ่ม reuse — จัดคอลัมน์ Dev/QA ให้ตรงแถวข้อมูล (มองไม่เห็น ไม่กดได้)
       const reuseSpacer = document.createElement("span");
       reuseSpacer.className = "btn-task-history-reuse task-history-spacer";
@@ -1035,7 +1058,7 @@ export async function openTaskHistory(): Promise<void> {
   renderList();
 
   // Footer ล่างขวา — ปุ่มล้างประวัติทั้งหมด (admin ของห้อง และมีรายการให้ล้าง)
-  if (isRoomAdmin() && entries.length > 0) {
+  if (can("clickup_clear_history") && entries.length > 0) {
     const footer = document.createElement("div");
     footer.className = "task-history-footer";
     const clearBtn = document.createElement("button");
@@ -1138,7 +1161,7 @@ async function addSelectedTags(taskId: string, noNeedTest: boolean, hotFix: bool
 
 export async function handleSaveToClickUp(): Promise<void> {
   // admin ของห้อง (PO + deputy เช่น Dev Cing) บันทึก point ลง ClickUp ได้เหมือน PO
-  if (!isRoomAdmin() || !state.currentRoom || saveInFlight) return;
+  if (!can("clickup_save_points") || !state.currentRoom || saveInFlight) return;
   await withSaveBusy(doSaveToClickUp);
 }
 

@@ -1,5 +1,5 @@
 import { destroySuperAdminPanel, initSuperAdminPanel } from "./admin";
-import { destroyChat, initChat, sendSystemMessage } from "./chat";
+import { destroyChat, initChat, sendSystemMessage, syncChatInputState } from "./chat";
 import { AUTO_UNLOCK_SECONDS, FEATURES } from "./config";
 import { APP_VERSION, REAL_NAME_ROOMS, SUPER_ADMIN_NAME } from "./constants";
 import { noNeedTaskCheckbox, realnameSelect, roleSelect, roomCodeDisplay, roomSelect, userBadge } from "./dom";
@@ -27,13 +27,17 @@ import {
   updateSettingsPermissions,
 } from "./ui";
 import { escapeHtml } from "./utils";
-import { isKnownMemberName } from "./members";
+import { getMemberById, getMemberIdByName } from "./members";
 import { cancelUnlockTimer, resetPresenceTracking, updateUI } from "./voting";
 import { clearAllWheelCache, destroyWheel, initWheelManual, resetWheelRoomOnLeave } from "./wheel";
+import { destroyPermissionSession, initPermissionSession, onPermissionsChanged, can } from "./permissions/session";
+import { rerenderFromLastRoomData } from "./voting";
 
 let roomListenerRef: ReturnType<typeof ref> | null = null;
 let forceRefreshRef: ReturnType<typeof ref> | null = null;
 let permissionsListenerRef: ReturnType<typeof ref> | null = null;
+/** ถอน subscription ของ onPermissionsChanged (ต่อ 1 join — กัน stacking) */
+let unsubPermissions: (() => void) | null = null;
 
 /** Track previous feature flags to detect changes */
 let prevFeatures: FeatureFlags = {
@@ -110,7 +114,21 @@ async function doJoinRoom(): Promise<void> {
 
   // ห้อง poker squad (REAL_NAME_ROOMS) บังคับเลือกชื่อจริงจาก member list ก่อนเข้า
   // (Wheel/TQM1/TQM2/admin ใช้ฟอร์มเดิม — เลือกไว้ก็เก็บให้ แต่ไม่บังคับ)
-  let realName: string | null = realnameSelect.value.trim() || null;
+  // ⚠️ dropdown เก็บ memberId (push key) — realName ถอดจาก member entry
+  //    (id เป็นตัวตนถาวร: ลบแล้วเพิ่มชื่อเดิม = id ใหม่ ไม่สืบทอด permission)
+  const selectedValue = realnameSelect.value.trim() || null;
+  let memberId: string | null = null;
+  if (selectedValue) {
+    if (getMemberById(selectedValue)) {
+      memberId = selectedValue; // value เป็น memberId จริง (ระบบใหม่)
+    } else {
+      // backward-compat: หน้าที่ค้างจาก version เก่ามี value เป็น "ชื่อ" — ถอด id ให้
+      memberId = getMemberIdByName(selectedValue, roleSelect.value as MemberRole);
+    }
+  }
+  const member = memberId ? getMemberById(memberId) : null;
+  const realName: string | null = member?.name ?? null;
+
   if (REAL_NAME_ROOMS.includes(roomCode) && roleSelect.value !== "admin") {
     if (!realName) {
       showToast("เลือกชื่อที่แสดงใน comment ClickUp ก่อนเข้าห้องนี้");
@@ -118,8 +136,8 @@ async function doJoinRoom(): Promise<void> {
       return;
     }
     // กันชื่อถูกลบ/เปลี่ยนระหว่างกรอกฟอร์ม (member list sync ใหม่ตอนกด join)
-    if (!isKnownMemberName(realName, roleSelect.value as MemberRole)) {
-      showToast(`ชื่อ "${realName}" ไม่อยู่ในลิสต์ role นี้แล้ว — เลือกใหม่อีกครั้ง`);
+    if (!member) {
+      showToast(`ชื่อ "${realnameSelect.selectedOptions[0]?.textContent ?? realName}" ไม่อยู่ในลิสต์ role นี้แล้ว — เลือกใหม่อีกครั้ง`);
       realnameSelect.focus();
       return;
     }
@@ -128,7 +146,8 @@ async function doJoinRoom(): Promise<void> {
   saveUsername(username);
   localStorage.setItem("scrum-poker-room", roomCode);
   localStorage.setItem("scrum-poker-realname", realName ?? "");
-  state.currentUser = { uid: state.currentUid, name: username, realName };
+  localStorage.setItem("scrum-poker-memberid", memberId ?? "");
+  state.currentUser = { uid: state.currentUid, name: username, realName, memberId };
 
   try {
     const roomRef = ref(db, `rooms/${roomCode}`);
@@ -177,6 +196,8 @@ export async function joinRoom(
     name: state.currentUser!.name,
     // ชื่อจริงจาก member list — ClickUp + ห้อง Wheel ใช้, ห้อง poker แสดงชื่อเล่น (name)
     realName: state.currentUser!.realName ?? null,
+    // push key ของ member ที่เลือก — permission profile อ้างอิงตัวนี้ (null = ไม่ได้เลือก)
+    memberId: state.currentUser!.memberId ?? null,
     role: roleSelect.value,
     vote: clearVote ? null : existingVote,
     online: true,
@@ -265,6 +286,24 @@ export async function joinRoom(
   }
 
   resetPresenceTracking(); // Seed join/leave baseline for this room (no cue on first tick)
+  // Permission session — ฟังสิทธิ์ของตัวเองแบบ real-time (super admin room ไม่ใช่ห้อง
+  // poker → ไม่ต้องฟัง ประหยัด read; ห้อง Wheel/TQM ฟังได้เพราะ memberId null → default)
+  if (!state.isSuperAdmin) {
+    initPermissionSession({
+      roomId: roomCode,
+      actualRole: state.currentRole ?? "dev",
+      memberId: state.currentUser?.memberId ?? null,
+    });
+    // Real-time: super admin ให้/เพิกถอนสิทธิ์กลางห้อง → UI เปลี่ยนทันทีไม่ต้อง refresh
+    // (permission เปลี่ยนไม่แตะข้อมูลห้อง จึงไม่มี room tick เกิดเอง — ต้อง re-render เอง)
+    // initPermissionSession ถอน subscription เดิมให้แล้ว → ไม่มี listener stacking
+    unsubPermissions?.();
+    unsubPermissions = onPermissionsChanged(() => {
+      rerenderFromLastRoomData(); // ปุ่ม reveal/reset/kick/save/การ์ดโหวต ฯลฯ
+      applyFeatureFlags(); // bottom bar (chat/react/sound), ลบห้อง, ล้างไมค์
+      syncChatInputState(); // ช่องแชท enable/disable ตามสิทธิ์ chat_send
+    });
+  }
   listenRoom();
   if (!state.isSuperAdmin) listenPermissions(); // Admin room doesn't need PO permission listener
   initChat(); // isReinit = false → sets joinedAt
@@ -380,6 +419,7 @@ export function handleLeave(skipMessage = false): void {
   if (!state.currentRoom || !state.currentUser) return;
   const leavingName = state.currentUser.name;
   const leavingRealName = state.currentUser.realName ?? null;
+  const leavingMemberId = state.currentUser.memberId ?? null;
   const roomCode = state.currentRoom;
   const uid = state.currentUser.uid;
   const role = state.currentRole;
@@ -398,6 +438,9 @@ export function handleLeave(skipMessage = false): void {
   document.getElementById("save-splash")?.remove();
   document.getElementById("confirm-modal")?.remove();
   if (state.isSuperAdmin) destroySuperAdminPanel();
+  destroyPermissionSession(); // ถอน listener สิทธิ์ — กัน permission ห้องเก่าปนมาห้องใหม่
+  unsubPermissions?.(); // (destroyPermissionSession emit อยู่แล้ว — ถอน subscription ให้เรียบร้อย)
+  unsubPermissions = null;
   state.isSuperAdmin = false;
   state.isWheelRoom = false;
   // Restore bottom bar center that was hidden in admin room
@@ -444,6 +487,8 @@ export function handleLeave(skipMessage = false): void {
       // realName = identity จาก member list — join เขียนมาแล้ว leave ต้องเก็บต่อ
       // เดิมไม่เขียนทำให้ record คนที่ออกแล้ว realName หาย (history/wheel อ่านไม่ได้)
       realName: leavingRealName,
+      // memberId เก็บต่อเหมือนกัน — record คนที่ออกแล้วยังถูกอ่านโดยระบบ permission/history
+      memberId: leavingMemberId,
       role: role,
       vote: null,
       online: false,
@@ -611,7 +656,7 @@ async function cleanupIfRoomEmpty(roomCode: string): Promise<void> {
 }
 
 export async function handleDeleteRoom(): Promise<void> {
-  if (!state.currentRoom) return;
+  if (!state.currentRoom || !can("room_delete")) return;
   await remove(ref(db, `rooms/${state.currentRoom}`));
   handleLeave(true);
   showToast("🧹 ล้างห้องแล้ว ทุกคนถูกให้ออกจากห้อง");

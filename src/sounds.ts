@@ -12,6 +12,7 @@ import { state } from "./state";
 import { soundPickerBar, shortcutContent, shortcutEnabledToggle } from "./dom";
 import { SOUNDS, APP_VERSION, NOTIFICATION_SOUNDS } from "./constants";
 import { SOUND_VOLUME, FEATURES } from "./config";
+import { can } from "./permissions/session";
 import { animateFloatingEmoji } from "./reactions";
 
 let soundPickerOpen = false;
@@ -143,6 +144,7 @@ export async function playSound(file: string): Promise<void> {
 /** Send sound event to Firebase so everyone hears it */
 export async function sendSound(file: string, bypassMute = false): Promise<void> {
   if (!FEATURES.sound) return;
+  if (!can("sound_send")) return; // ปุ่มซ่อนอยู่แล้ว — กัน shortcut/console มุดเข้ามา
   if (!state.currentRoom || !state.currentUser) return;
   await set(push(ref(db, `rooms/${state.currentRoom}/sounds`)), {
     file,
@@ -318,9 +320,11 @@ function isTypingTarget(el: Element | null): boolean {
   );
 }
 
-/** Play a sound the same way the sound-bar click does (local + broadcast + floating emoji). */
+/** Play a sound the same way the sound-bar click does (local + broadcast + floating emoji).
+ *  ใช้ร่วมทั้ง sound bar และ keyboard shortcut — ตรวจ sound_send ที่นี่ที่เดียว */
 export function triggerSound(file: string): void {
   if (!FEATURES.sound) return;
+  if (!can("sound_send")) return; // unauthorized shortcut = ปฏิเสธเงียบ ๆ
   if (!state.currentRoom || !state.currentUser) return;
   playSound(file);
   animateFloatingEmoji(getSoundEmoji(file), state.currentUser.name);

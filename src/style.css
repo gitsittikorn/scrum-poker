@@ -1878,6 +1878,475 @@ button.task-history-po.active {
   padding: 4px 12px;
 }
 
+/* ===== Member Permission Management (super admin > Member) ===== */
+/* Sub-navigation: Members / Role Templates / Audit Logs */
+.member-sub-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 16px;
+}
+.member-sub-tab {
+  padding: 8px 14px;
+  border: 1.5px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-size: 0.9rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.member-sub-tab:hover {
+  border-color: var(--accent);
+  color: var(--text-primary);
+}
+.member-sub-tab.active {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-glow);
+}
+/* Toolbar: search + filter ของ pane Members */
+.member-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+.member-toolbar .super-admin-input {
+  max-width: 240px;
+}
+/* badge สิทธิ์ในแถวชื่อสมาชิก */
+.member-row-name-wrap {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+}
+.member-row-btns {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.member-perm-chip {
+  flex-shrink: 0;
+  font-size: 0.7rem;
+  font-weight: 800;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--accent-glow);
+  color: var(--accent);
+  border: 1px solid var(--accent);
+  white-space: nowrap;
+}
+.member-perm-chip.overrides {
+  background: var(--accent2-glow);
+  color: var(--accent2);
+  border-color: var(--accent2);
+}
+.member-row-btn.perm {
+  border: 1.5px solid var(--accent2);
+}
+.member-row-btn.perm:hover {
+  background: var(--accent2-glow);
+}
+
+/* ── Permission Modal ── */
+.permission-modal-overlay {
+  z-index: 1000; /* สูงกว่า confirm modal — เปิด confirm ทับ modal นี้ได้ */
+}
+.permission-modal-content {
+  width: min(720px, calc(100vw - 24px));
+  max-height: min(86vh, 900px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px 16px;
+}
+.permission-modal-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.permission-modal-header h2 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+.perm-member-badge {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 3px 12px;
+}
+.perm-meta-row {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+.perm-scope-tabs {
+  display: flex;
+  gap: 8px;
+}
+.perm-scope-tab {
+  flex: 1;
+  padding: 8px 10px;
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-size: 0.9rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.perm-scope-tab.active {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-glow);
+}
+.perm-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+.perm-access-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.perm-access-label {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+.perm-access-select {
+  max-width: 260px;
+}
+/* รายการ action — สกรอลล์แนวตั้งภายใน modal (mobile เลื่อนได้ครบ) */
+.perm-list {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  overflow-y: auto;
+  max-height: 44vh;
+  padding: 4px 0;
+}
+.perm-cat-header {
+  position: sticky;
+  top: 0;
+  background: var(--bg-secondary);
+  font-size: 0.8rem;
+  font-weight: 800;
+  color: var(--accent);
+  padding: 8px 12px 4px;
+  border-bottom: 1px solid var(--border);
+  z-index: 1;
+}
+.perm-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.perm-row:last-child {
+  border-bottom: none;
+}
+.perm-row-name {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.perm-row-title {
+  font-size: 0.88rem;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.perm-feature-hint {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.perm-state-select {
+  width: 108px;
+  flex-shrink: 0;
+  font-size: 0.82rem;
+  padding: 4px 6px;
+}
+.perm-state-select.perm-state-explicit {
+  border-color: var(--accent2);
+  font-weight: 700;
+}
+.perm-effective {
+  flex-shrink: 0;
+  width: 150px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-align: center;
+  padding: 3px 6px;
+  border-radius: 999px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.perm-effective.allow {
+  color: var(--success);
+  background: var(--success-glow);
+}
+.perm-effective.deny {
+  color: var(--danger);
+  background: var(--danger-glow);
+}
+.perm-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+.perm-summary {
+  flex: 1;
+  min-width: 180px;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+}
+.btn-perm-reset {
+  border: 1.5px solid var(--danger);
+  color: var(--danger);
+  background: none;
+  padding: 6px 12px;
+  font-size: 0.85rem;
+}
+.btn-perm-reset:hover {
+  background: var(--danger);
+  color: #fff;
+}
+/* mobile: แถว action ย่อเป็น 2 บรรทัด chip effective ลงบรรทัดใหม่ */
+@media (max-width: 640px) {
+  .perm-row {
+    flex-wrap: wrap;
+  }
+  .perm-row-name {
+    flex: 1 1 100%;
+  }
+  .perm-state-select {
+    flex: 1;
+  }
+  .perm-effective {
+    width: auto;
+    flex: 1;
+    text-align: right;
+  }
+  .perm-access-select {
+    max-width: 100%;
+  }
+}
+
+/* ── Role Templates matrix ── */
+.perm-templates-header h3 {
+  margin: 0 0 4px;
+  font-size: 1.05rem;
+  color: var(--text-primary);
+}
+.perm-templates-header .form-hint {
+  margin: 0 0 8px;
+}
+.perm-matrix-wrap {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  overflow-x: auto; /* เลื่อนแนวนอนได้ถึงคอลัมน์สุดท้าย — ไม่มีคอลัมน์ถูกตัด */
+  max-height: 56vh;
+  overflow-y: auto;
+}
+.perm-matrix {
+  min-width: 560px; /* บังคับให้ scroll แนวนอนบนจอแคบ แทนที่จะบีบคอลัมน์แรก */
+}
+.perm-matrix-row {
+  display: grid;
+  grid-template-columns: minmax(200px, 1fr) repeat(4, 72px);
+  align-items: center;
+  gap: 4px;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.perm-matrix-row:last-child {
+  border-bottom: none;
+}
+.perm-matrix-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg-secondary);
+  font-size: 0.8rem;
+  font-weight: 800;
+  color: var(--text-secondary);
+  border-bottom: 2px solid var(--border);
+}
+.perm-matrix-cat {
+  position: sticky;
+  top: 33px;
+  background: var(--bg-secondary);
+  font-size: 0.75rem;
+  font-weight: 800;
+  color: var(--accent);
+  padding: 6px 12px 2px;
+  border-bottom: 1px solid var(--border);
+}
+.perm-matrix-action {
+  font-size: 0.85rem;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.perm-roleonly-badge {
+  font-size: 0.65rem;
+  font-weight: 800;
+  color: var(--accent2);
+  border: 1px solid var(--accent2);
+  border-radius: 999px;
+  padding: 0 6px;
+  margin-left: 4px;
+}
+.perm-matrix-cell {
+  display: flex;
+  justify-content: center;
+}
+.perm-toggle {
+  width: 44px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1.5px solid var(--border);
+  font-weight: 800;
+  font-size: 0.9rem;
+  cursor: pointer;
+  transition: all 0.12s;
+}
+.perm-toggle.allow {
+  color: var(--success);
+  border-color: var(--success);
+  background: var(--success-glow);
+}
+.perm-toggle.deny {
+  color: var(--danger);
+  border-color: var(--danger);
+  background: transparent;
+}
+.perm-toggle.custom {
+  box-shadow: 0 0 0 2px var(--accent2-glow);
+}
+.perm-toggle:hover {
+  transform: scale(1.06);
+}
+.perm-templates-footer {
+  margin-top: 10px;
+}
+
+/* ── Audit Logs pane ── */
+.audit-log-wrap {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  max-height: 60vh;
+  overflow-y: auto;
+}
+.audit-log-list {
+  display: flex;
+  flex-direction: column;
+}
+.audit-log-row {
+  display: grid;
+  grid-template-columns: 120px 110px minmax(110px, 1fr) 150px minmax(180px, 2fr);
+  gap: 8px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.82rem;
+  align-items: center;
+}
+.audit-log-row:last-child {
+  border-bottom: none;
+}
+.audit-log-time {
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.audit-log-actor {
+  font-weight: 700;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.audit-log-target {
+  color: var(--accent);
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.audit-log-action {
+  color: var(--accent2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.audit-log-change {
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 720px) {
+  .audit-log-row {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+/* ── Deputy Migration modal ── */
+.deputy-migration-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+.deputy-migration-report {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.deputy-migration-report-title {
+  font-weight: 800;
+  color: var(--text-primary);
+}
+.deputy-migration-row {
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+}
+.deputy-migration-row.warn {
+  color: var(--danger);
+}
+
 /* ===== QA Tool page (?qa=1 standalone or admin-room QA tab) ===== */
 /* Page container — mirrors the super admin panel placement */
 .qa-tool-page {

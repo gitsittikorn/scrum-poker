@@ -3,6 +3,7 @@ import { state } from "./state";
 import { chatMessages, floatingReactions, reactPickerBar } from "./dom";
 import { EMOJIS } from "./constants";
 import { FEATURES } from "./config";
+import { can } from "./permissions/session";
 import { escapeAttr, escapeHtml } from "./utils";
 
 let activeQuickPopup: HTMLElement | null = null;
@@ -21,6 +22,7 @@ export function renderReactPickerBar(): void {
 
 export async function sendLiveReaction(emoji: string): Promise<void> {
   if (!FEATURES.react) return;
+  if (!can("reaction_live")) return; // ปุ่มซ่อนอยู่แล้ว — กันเรียกตรงผ่าน console
   if (!state.currentRoom || !state.currentUser) return;
   await set(push(ref(db, `rooms/${state.currentRoom}/liveReactions`)), {
     emoji,
@@ -55,6 +57,7 @@ export async function toggleMessageReaction(
   msgId: string,
   emoji: string
 ): Promise<void> {
+  if (!can("reaction_message")) return;
   if (!state.currentRoom || !state.currentUid || !state.currentUser) return;
   const reactionRef = ref(
     db,

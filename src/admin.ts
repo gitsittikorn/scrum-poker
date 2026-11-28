@@ -1,5 +1,6 @@
 import { db, ref, get, update, onValue, off } from "./firebase";
-import type { FeaturePermissions } from "./types";
+import type { FeaturePermissions, Member } from "./types";
+import type { MemberPermissionProfile } from "./permissions/types";
 import {
   superAdminPanel,
   superAdminRoomTabs,
@@ -15,20 +16,14 @@ import { showToast } from "./ui";
 import { AUTO_UNLOCK_SECONDS } from "./config";
 import { restoreQaToolHome } from "./qaTool";
 import { restoreCouponUatHome } from "./couponUat";
-import { MEMBER_ROLES } from "./constants";
+import { MEMBER_ROLES, ROOM_OPTIONS } from "./constants";
 import { onMembersChanged, getAllMembers, addMember, updateMemberName, deleteMember } from "./members";
+import { state } from "./state";
+import { openMemberPermissionModal, renderRoleTemplatesPane, renderAuditLogsPane, openDeputyMigrationModal } from "./permissions/adminUi";
+import { deleteMemberProfile, subscribeAllMemberProfiles } from "./permissions/store";
 
-/** Rooms that super admin can manage */
-const MANAGED_ROOMS = [
-  { code: "Kitsune", label: "🦊 Kitsune" },
-  { code: "Phoenix", label: "🔥 Phoenix" },
-  { code: "UXUI", label: "🎨 UX/UI" },
-  { code: "Cold", label: "❄️ ห้องเย็น" },
-  { code: "ColdJiab", label: "🧊 ห้องเย็นเจี๊ยบ" },
-  { code: "Raiju", label: "⚡ Raiju" },
-  { code: "TQM1", label: "🏢 TQM 1" },
-  { code: "TQM2", label: "🏢 TQM 2" },
-];
+/** Rooms that super admin can manage (config กลางจาก constants.ts — ใช้ร่วมกับ permission UI) */
+const MANAGED_ROOMS = ROOM_OPTIONS;
 
 const FEATURE_KEYS: (keyof FeaturePermissions)[] = [
   "poker",
@@ -70,10 +65,15 @@ const MEMBER_TAB = "__member__";
 /** true เมื่อ tab Member กำลังแสดงอยู่ — กัน re-render ตอนอยู่ tab อื่น */
 let memberTabActive = false;
 let unsubscribeMembers: (() => void) | null = null;
+let unsubscribeProfiles: (() => void) | null = null;
 let permissionsListenerRef: ReturnType<typeof ref> | null = null;
 let featuresListenerRef: ReturnType<typeof ref> | null = null;
 let autoUnlockListenerRef: ReturnType<typeof ref> | null = null;
 let renderScheduled = false;
+/** sub-tab ปัจจุบันของ tab Member: รายชื่อ / template / audit log */
+let memberSubTab: "members" | "templates" | "audit" = "members";
+/** cache permission profile ทุกคน (สำหรับ badge/filter ในคอลัมน์สมาชิก) */
+let memberProfiles: Record<string, MemberPermissionProfile> = {};
 
 /** Current feature state and permissions for the selected room */
 let currentFeatures: FeaturePermissions = { poker: true, chat: true, react: true, sound: true, wheel: true, speakerRotate: true, clickup: true };
@@ -117,9 +117,14 @@ export function destroySuperAdminPanel(): void {
   superAdminToggles.innerHTML = "";
   selectedRoom = null;
   memberTabActive = false;
+  memberSubTab = "members";
   if (unsubscribeMembers) {
     unsubscribeMembers();
     unsubscribeMembers = null;
+  }
+  if (unsubscribeProfiles) {
+    unsubscribeProfiles();
+    unsubscribeProfiles = null;
   }
   if (permissionsListenerRef) {
     off(permissionsListenerRef);
@@ -205,7 +210,8 @@ function selectQaTool(): void {
   qaToolPage.classList.add("qa-wide");
 }
 
-/** Show the Member tab — 4 คอลัมน์ PO/Dev/QA/UX/UI + เพิ่ม/ลบ/แก้ไขรายชื่อ */
+/** Show the Member tab — sub-navigation: Members / Role Templates / Audit Logs
+ *  (Members = 6 คอลัมน์ PO/Dev/QA/UX/UI/Monkey King/Team + จัดการสิทธิ์รายคน) */
 function selectMemberTab(): void {
   selectedRoom = null;
   detachRoomListeners();
@@ -221,12 +227,81 @@ function selectMemberTab(): void {
   superAdminPanel.classList.remove("qa-wide");
   qaToolPage.classList.remove("qa-wide");
   memberTabActive = true;
-  renderMemberColumns();
+  renderMemberSubTabs();
+  applyMemberSubTab();
+  // member list — re-render ตอนรายชื่อเปลี่ยน (เฉพาะตอน sub-tab Members แสดง)
   if (!unsubscribeMembers) {
     unsubscribeMembers = onMembersChanged(() => {
-      if (memberTabActive) renderMemberColumns();
+      if (memberTabActive && memberSubTab === "members") renderMemberColumns();
     });
   }
+  // permission profiles — badge/filter ในคอลัมน์ + real-time sync
+  if (!unsubscribeProfiles) {
+    unsubscribeProfiles = subscribeAllMemberProfiles((s) => {
+      memberProfiles = s.profiles;
+      if (memberTabActive && memberSubTab === "members") renderMemberColumns();
+    });
+  }
+}
+
+/** Sub-navigation chips ใน tab Member: รายชื่อ / Role Templates / Audit Logs */
+function renderMemberSubTabs(): void {
+  const subTabs = document.getElementById("member-sub-tabs");
+  if (!subTabs) return;
+  subTabs.innerHTML = "";
+  const tabs: { id: typeof memberSubTab; label: string }[] = [
+    { id: "members", label: "👤 รายชื่อ + สิทธิ์" },
+    { id: "templates", label: "📋 Role Templates" },
+    { id: "audit", label: "🧾 Audit Logs" },
+  ];
+  for (const t of tabs) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "member-sub-tab";
+    btn.textContent = t.label;
+    btn.dataset.subtab = t.id;
+    btn.classList.toggle("active", memberSubTab === t.id);
+    btn.addEventListener("click", () => {
+      memberSubTab = t.id;
+      applyMemberSubTab();
+    });
+    subTabs.appendChild(btn);
+  }
+}
+
+/** สลับ pane ตาม sub-tab ปัจจุบัน (+ สร้างเนื้อหา pane นั้นครั้งแรกที่เปิด) */
+function applyMemberSubTab(): void {
+  const membersPane = document.getElementById("member-pane-members");
+  const templatesPane = document.getElementById("member-pane-templates");
+  const auditPane = document.getElementById("member-pane-audit");
+  renderMemberSubTabs();
+  if (membersPane) membersPane.classList.toggle("hidden", memberSubTab !== "members");
+  if (templatesPane) templatesPane.classList.toggle("hidden", memberSubTab !== "templates");
+  if (auditPane) auditPane.classList.toggle("hidden", memberSubTab !== "audit");
+  if (memberSubTab === "members") {
+    bindMemberToolbar();
+    renderMemberColumns();
+  } else if (memberSubTab === "templates") {
+    if (templatesPane) renderRoleTemplatesPane(templatesPane);
+  } else if (memberSubTab === "audit") {
+    if (auditPane) renderAuditLogsPane(auditPane);
+  }
+}
+
+/** bind search/filter ของ pane Members ครั้งเดียว (idempotent) */
+let memberToolbarBound = false;
+function bindMemberToolbar(): void {
+  if (memberToolbarBound) return;
+  const search = document.getElementById("member-search") as HTMLInputElement | null;
+  const filter = document.getElementById("member-filter") as HTMLSelectElement | null;
+  if (!search || !filter) return;
+  search.addEventListener("input", () => renderMemberColumns());
+  filter.addEventListener("change", () => renderMemberColumns());
+  // Deputy Migration — ย้ายสิทธิ์ deputy hardcode เข้าระบบใหม่ (dry-run + confirm)
+  document.getElementById("btn-deputy-migration")?.addEventListener("click", () => {
+    openDeputyMigrationModal();
+  });
+  memberToolbarBound = true;
 }
 
 /** Detach per-room feature/permission listeners (shared by QA + Member tabs) */
@@ -245,10 +320,34 @@ function detachRoomListeners(): void {
   }
 }
 
-/** Render 4 role columns with entries + inline edit/delete + add row */
+/** Render 6 role columns with entries + inline edit/delete + add row
+ *  + ปุ่มโล่ (จัดการสิทธิ์) + badge สำหรับ poker role (mk/team = กลุ่ม Wheel ไม่มีสิทธิ์) */
 function renderMemberColumns(): void {
   // กัน re-render ทำล้าง input ที่กำลังแก้ไขอยู่ (pattern เดียวกับ clickup.ts)
   if (document.activeElement?.classList.contains("member-row-input")) return;
+
+  const searchEl = document.getElementById("member-search") as HTMLInputElement | null;
+  const filterEl = document.getElementById("member-filter") as HTMLSelectElement | null;
+  const q = (searchEl?.value ?? "").trim().toLowerCase();
+  const filter = filterEl?.value ?? "all";
+
+  /** ผ่านเงื่อนไขค้นหา + ตัวกรองสิทธิ์ (ใช้กับทุกคอลัมน์เหมือนกัน) */
+  const passes = (name: string, id: string): boolean => {
+    if (q && !name.toLowerCase().includes(q)) return false;
+    const p = memberProfiles[id];
+    if (filter === "custom-access") return Boolean(p?.accessRole && p.accessRole !== "actual");
+    if (filter === "has-overrides") {
+      if (!p) return false;
+      const g = Object.keys(p.global ?? {}).length;
+      const r = Object.values(p.rooms ?? {}).reduce(
+        (n, cfg) => n + Object.keys(cfg.overrides ?? {}).length + (cfg.accessRole ? 1 : 0),
+        0,
+      );
+      return g + r > 0;
+    }
+    if (filter === "default") return !memberProfiles[id];
+    return true; // all
+  };
 
   const all = getAllMembers();
   memberColumns.innerHTML = "";
@@ -257,6 +356,7 @@ function renderMemberColumns(): void {
     // เรียงชื่อ a-z ต่อคอลัมน์ (localeCompare จัดการพ่วงวรรณยุกต์ไทยให้ด้วย)
     const entries = all
       .filter(([, m]) => m.role === code)
+      .filter(([id, m]) => passes(m.name, id))
       .sort(([, a], [, b]) => a.name.localeCompare(b.name, "th"));
 
     const col = document.createElement("div");
@@ -271,11 +371,11 @@ function renderMemberColumns(): void {
     if (entries.length === 0) {
       const empty = document.createElement("small");
       empty.className = "form-hint";
-      empty.textContent = "ยังไม่มีรายชื่อ";
+      empty.textContent = q || filter !== "all" ? "ไม่มีรายชื่อตรงเงื่อนไข" : "ยังไม่มีรายชื่อ";
       rows.appendChild(empty);
     }
     for (const [id, m] of entries) {
-      rows.appendChild(buildMemberRow(id, m.name));
+      rows.appendChild(buildMemberRow(id, m.name, m, code));
     }
 
     const addRow = document.createElement("div");
@@ -310,15 +410,60 @@ function renderMemberColumns(): void {
   }
 }
 
-/** One member row — name span + inline edit (✏️) + delete (✕) */
-function buildMemberRow(id: string, name: string): HTMLElement {
+/** One member row — name span + ปุ่มโล่ (poker role) + inline edit (✏️) + delete (✕)
+ *  poker role (po/dev/qa/ux): แสดง badge access role พิเศษ + จำนวน override
+ *  mk/team: กลุ่มห้อง Wheel — ไม่มี permission profile (แก้ชื่อ/ลบได้อย่างเดียว) */
+function buildMemberRow(id: string, name: string, member: Member, role: string): HTMLElement {
   const row = document.createElement("div");
   row.className = "member-row";
   row.dataset.id = id;
 
+  const nameWrap = document.createElement("span");
+  nameWrap.className = "member-row-name-wrap";
   const nameSpan = document.createElement("span");
   nameSpan.className = "member-row-name";
   nameSpan.textContent = name;
+  nameWrap.appendChild(nameSpan);
+
+  const isPokerRole = role === "po" || role === "dev" || role === "qa" || role === "ux";
+  if (isPokerRole) {
+    const p = memberProfiles[id];
+    if (p?.accessRole && p.accessRole !== "actual") {
+      const chip = document.createElement("span");
+      chip.className = "member-perm-chip";
+      chip.textContent = `🛡 ${p.accessRole.toUpperCase()}`;
+      chip.title = `Global Access Role = ${p.accessRole} (Actual Role ยังเป็น ${role})`;
+      nameWrap.appendChild(chip);
+    }
+    const globalCount = Object.keys(p?.global ?? {}).length;
+    const roomCount = Object.entries(p?.rooms ?? {}).reduce(
+      (n, [rid, cfg]) =>
+        n + Object.keys(cfg.overrides ?? {}).length + (cfg.accessRole && cfg.accessRole !== "actual" ? 1 : 0),
+      0,
+    );
+    if (globalCount + roomCount > 0) {
+      const chip = document.createElement("span");
+      chip.className = "member-perm-chip overrides";
+      chip.textContent = `⚙ ${globalCount + roomCount}`;
+      chip.title = `Override รวม ${globalCount} · รายห้อง ${roomCount}`;
+      nameWrap.appendChild(chip);
+    }
+  }
+
+  const btns = document.createElement("span");
+  btns.className = "member-row-btns";
+
+  if (isPokerRole) {
+    const permBtn = document.createElement("button");
+    permBtn.className = "member-row-btn perm";
+    permBtn.textContent = "🛡️";
+    permBtn.title = "จัดการสิทธิ์ (permission)";
+    permBtn.setAttribute("aria-label", `จัดการสิทธิ์ของ ${name}`);
+    permBtn.addEventListener("click", () => {
+      openMemberPermissionModal(id, { name, role: member.role });
+    });
+    btns.appendChild(permBtn);
+  }
 
   const editBtn = document.createElement("button");
   editBtn.className = "member-row-btn edit";
@@ -354,12 +499,21 @@ function buildMemberRow(id: string, name: string): HTMLElement {
   delBtn.textContent = "✕";
   delBtn.title = "ลบ";
   delBtn.addEventListener("click", () => {
-    void deleteMember(id);
+    void deleteMember(id).then(() => {
+      // ลบสมาชิก → ยกเลิก permission profile ของคนนี้ด้วย (กัน id เดิมถูกใช้ต่อ)
+      // ถ้ายังอยู่ในห้อง active session นั้นเสียสิทธิ์ที่ได้จาก profile ทันที (fail-safe)
+      void deleteMemberProfile(id, name, {
+        uid: state.currentUid ?? "unknown",
+        name: state.currentUser?.name ?? "super admin",
+      }).catch((err) => console.error("[MemberTab] delete profile failed:", err));
+    });
   });
 
-  row.appendChild(nameSpan);
-  row.appendChild(editBtn);
-  row.appendChild(delBtn);
+  btns.appendChild(editBtn);
+  btns.appendChild(delBtn);
+
+  row.appendChild(nameWrap);
+  row.appendChild(btns);
   return row;
 }
 

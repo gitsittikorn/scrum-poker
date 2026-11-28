@@ -15,6 +15,7 @@ import {
   btnWheelSpin,
 } from "./dom";
 import { WHEEL_HISTORY_LIMIT } from "./config";
+import { can } from "./permissions/session";
 import { sendSound, playSound } from "./sounds";
 import { spawnFirework, showToast } from "./ui";
 import { escapeHtml } from "./utils";
@@ -1113,30 +1114,33 @@ function isValidWheelTeam(team: string): boolean {
   );
 }
 
-// Export control functions for app.ts to bind
+// Export control functions for app.ts to bind — แต่ละอันตรวจสิทธิ์ราย action
+// (permission engine · default อนุญาตทุก role ตามพฤติกรรมเดิม แต่ super admin
+// จำกัดรายคน/รายห้องได้)
 export function handleSpin(): void {
+  if (!can("wheel_spin")) return;
   spin();
 }
 
 export function handleShuffle(): void {
-  if (isSpinning) return;
+  if (isSpinning || !can("wheel_shuffle")) return;
   shuffleEntries();
 }
 
 export function handleReset(): void {
-  if (isSpinning) return;
+  if (isSpinning || !can("wheel_reset")) return;
   // restartEntries เป็น async (get + เขียน Firebase) — จับ error กัน unhandled
   // rejection ตอน network พังแล้ววงล้อเงียบ ๆ ไม่ reset
   restartEntries().catch((err) => console.error("[wheel] reset entries failed:", err));
 }
 
 export function handleClear(): void {
-  if (isSpinning) return;
+  if (isSpinning || !can("wheel_clear")) return;
   clearEntries();
 }
 
 export function handleAddEntry(): void {
-  if (isSpinning) return;
+  if (isSpinning || !can("wheel_add_entry")) return;
   addEntry(wheelAddInput.value);
   wheelAddInput.value = "";
   wheelAddInput.focus();

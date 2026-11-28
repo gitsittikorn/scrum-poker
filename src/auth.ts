@@ -57,8 +57,15 @@ export async function autoRejoinFromUrl(): Promise<void> {
   }
 
   console.log("[AutoJoin] From URL:", roomFromUrl);
-  // realName เป็น snapshot จากตอนกด join — refresh กลางเซสชันไม่ต้องเลือกใหม่
-  state.currentUser = { uid: state.currentUid, name: savedUsername, realName: savedRealName || null };
+  // realName/memberId เป็น snapshot จากตอนกด join — refresh กลางเซสชันไม่ต้องเลือกใหม่
+  // (memberId = push key ของ member ที่เลือก — ใช้อ้างอิง permission profile)
+  const savedMemberId = localStorage.getItem("scrum-poker-memberid");
+  state.currentUser = {
+    uid: state.currentUid,
+    name: savedUsername,
+    realName: savedRealName || null,
+    memberId: savedMemberId || null,
+  };
   state.currentRole = savedRole || "dev";
 
   const options = roomSelect.options;

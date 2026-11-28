@@ -15,6 +15,7 @@ import {
 import { state } from "./state";
 import type { ChatMessage } from "./types";
 import {
+  btnChatSend,
   chatPanel,
   chatMessages,
   chatInput,
@@ -27,6 +28,7 @@ import {
 } from "./dom";
 import { EMOJIS } from "./constants";
 import { CHAT_MESSAGE_LIMIT, FLOATING_EMOJI_DURATION_MS, TYPING_TIMEOUT_MS, TYPING_DISPLAY_MS, FEATURES } from "./config";
+import { can } from "./permissions/session";
 import { escapeHtml, formatChatTime } from "./utils";
 import {
   renderReactPickerBar,
@@ -51,14 +53,30 @@ const messageCache = new Map<string, { senderName: string; text: string }>();
 let joinedAt = 0;
 
 export function toggleChat(): void {
+  // chat_read = UI restriction (ปุ่มถูกซ่อนแล้วผ่าน applyFeatureFlags — กันเรียกตรง
+  // ผ่าน console/keyboard เหลือ) · หมายเหตุ: Firebase ยังส่งข้อมูลมาถึงเครื่อง
+  // (ไม่มี server-side read protection) — เป็นการจำกัดหน้า UI ไม่ใช่ confidentiality
+  if (!can("chat_read")) return;
   chatOpen = !chatOpen;
   chatPanel.classList.toggle("open", chatOpen);
   if (chatOpen) {
     chatUnread = 0;
     updateChatUnread();
+    syncChatInputState();
     chatInput.focus();
     scrollChatToBottom();
   }
+}
+
+/** ปุ่มส่ง/ช่องพิมพ์ — disable เมื่อไม่มีสิทธิ์ chat_send (ยังอ่านได้)
+ *  export ให้ room.ts เรียกตอน permission เปลี่ยนแบบ real-time */
+export function syncChatInputState(): void {
+  const allowed = can("chat_send");
+  chatInput.disabled = !allowed;
+  btnChatSend.disabled = !allowed;
+  chatInput.placeholder = allowed
+    ? "พิมพ์ข้อความ..."
+    : "คุณไม่มีสิทธิ์ส่งข้อความในห้องนี้";
 }
 
 /** Force-close chat panel and reset state — called when chat feature is disabled */
@@ -88,6 +106,7 @@ export function initChat(isReinit = false): void {
   updateChatUnread();
   renderEmojiPicker();
   renderReactPickerBar();
+  syncChatInputState(); // สิทธิ์ chat_send อาจต่างจากรอบก่อน (per-room/per-member)
 
   // Sound listener — only if sound feature enabled
   if (FEATURES.sound) initSoundListener();
@@ -261,6 +280,9 @@ function scrollChatToBottom(): void {
 
 export async function sendChatMessage(): Promise<void> {
   if (!FEATURES.chat) return;
+  // ไม่มีสิทธิ์ chat_send → เงียบ ๆ return (ปุ่ม/ช่องพิมพ์ถูก disable ไว้แล้ว
+  // ผ่าน syncChatInputState — เหลือกันเรียกตรงผ่าน console/devtools เท่านั้น)
+  if (!can("chat_send")) return;
   const text = chatInput.value.trim();
   if (!text || !state.currentRoom || !state.currentUser) return;
 

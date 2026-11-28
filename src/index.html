@@ -182,13 +182,32 @@
         </div>
       </div>
 
-      <!-- QA Tool page — via ?qa=1 (standalone, no login) or the QA Tool tab in the admin room -->
+      <!-- Super admin tab Member — จัดการรายชื่อสมาชิกถาวร + สิทธิ์ (permission) -->
       <div id="member-manage-page" class="member-manage-page hidden">
         <div class="super-admin-header">
           <span class="super-admin-title">👥 Member</span>
           <span class="super-admin-subtitle">รายชื่อที่แสดงใน comment ClickUp + ห้อง Wheel — ข้อมูลถาวร ไม่หายเวลาเคลียร์ข้อมูลทั้งหมด</span>
         </div>
-        <div id="member-columns" class="member-columns"></div>
+        <!-- Sub-navigation: Members / Role Templates / Audit Logs (rendered by JS) -->
+        <div id="member-sub-tabs" class="member-sub-tabs"></div>
+        <!-- Pane: Members (รายชื่อ + จัดการสิทธิ์รายคน) -->
+        <div id="member-pane-members">
+          <div class="member-toolbar">
+            <input type="text" id="member-search" class="super-admin-input" placeholder="ค้นหาชื่อ..." autocomplete="off">
+            <select id="member-filter" class="super-admin-input" aria-label="กรองสมาชิกตามสิทธิ์">
+              <option value="all">ทั้งหมด</option>
+              <option value="default">สิทธิ์ default (ตาม role)</option>
+              <option value="custom-access">มี Access Role พิเศษ</option>
+              <option value="has-overrides">มี Override</option>
+            </select>
+            <button type="button" id="btn-deputy-migration" class="btn btn-perm-reset">🔄 Deputy Migration</button>
+          </div>
+          <div id="member-columns" class="member-columns"></div>
+        </div>
+        <!-- Pane: Role Templates (matrix PO/Dev/QA/UX) — rendered by JS -->
+        <div id="member-pane-templates" class="hidden"></div>
+        <!-- Pane: Audit Logs — rendered by JS (Round 2) -->
+        <div id="member-pane-audit" class="hidden"></div>
       </div>
 
       <div id="qa-tool-page" class="qa-tool-page hidden">

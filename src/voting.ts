@@ -1,5 +1,6 @@
 import { db, ref, set, get, update, serverTimestamp, onValue } from "./firebase";
-import { state, isRoomAdmin } from "./state";
+import { state } from "./state";
+import { can } from "./permissions/session";
 import type { User, RoomData, Role, GroupedUsers, CardDef } from "./types";
 import {
   cardsContainer,
@@ -302,12 +303,19 @@ export function initPokerCardsListener(): void {
  *  คืน true = โหวตต่อไม่ได้ (toast บอกเหตุผลแล้วในฟังก์ชัน)
  *  req 14 — No Need Test: QA ถูกตัดออกจากรอบนี้ อ่าน role จาก users ในห้อง
  *  โดยตรง (ค่าจริงล่าสุด ไม่ใช้ state ฝั่งเครื่อง กันกรณี room tick ยังไม่มาถึง) */
-async function voteBlocked(): Promise<boolean> {
+async function voteBlocked(useCustomVote = false): Promise<boolean> {
   const roomSnap = await get(ref(db, `rooms/${state.currentRoom}`));
   if (!roomSnap.exists()) return true; // ห้องถูกลบไปแล้ว — ไม่มีที่ให้เขียน vote
   const roomVal = roomSnap.val() as RoomData;
   if (roomVal.locked) {
     showToast("Voting is locked");
+    return true;
+  }
+  // Permission engine — vote ทั้งสองแบบใช้ actual role เป็นฐาน (registry actualRoleOnly)
+  // individual override เท่านั้นที่จำกัดได้ (เช่น role template ปิด หรือ deny รายคน)
+  const permKey = useCustomVote ? "voting_custom_vote" : "voting_vote";
+  if (!can(permKey)) {
+    showToast("🚫 คุณไม่มีสิทธิ์โหวตในห้องนี้");
     return true;
   }
   const myRole = state.currentUser
@@ -356,7 +364,7 @@ export async function handleCustomVote(input: HTMLInputElement): Promise<void> {
     showToast("❌ ระบุตัวเลข (ทศนิยมไม่เกิน 1 ตำแหน่ง)");
     return;
   }
-  if (await voteBlocked()) return;
+  if (await voteBlocked(true)) return;
   const value = String(parseFloat(raw)); // ".5" → "0.5", "5." → "5"
   state.selectedCardCustom = true;
   state.selectedCard = value;
@@ -368,9 +376,9 @@ export async function handleCustomVote(input: HTMLInputElement): Promise<void> {
   showToast("✅ โหวต: " + value);
 }
 
-// ===== Kick User (PO + deputy เช่น Dev Cing — ตาม isRoomAdmin) =====
+// ===== Kick User (ผู้มีสิทธิ์ room_kick_member — PO ตาม template + ผู้ได้รับมอบ) =====
 export async function handleKick(targetUid: string, targetName: string): Promise<void> {
-  if (!state.currentRoom || !isRoomAdmin()) return;
+  if (!state.currentRoom || !can("room_kick_member")) return;
   // Mark offline + left (instead of removing the record) so the user stays
   // in the Wheel for history. `kicked` flag still lets the client detect it
   // and leave the room. On rejoin, joinRoom() clears both flags.
@@ -389,7 +397,7 @@ export async function handleKick(targetUid: string, targetName: string): Promise
 let roomActionInFlight = false;
 
 export async function handleReveal(): Promise<void> {
-  if (!state.currentRoom || !isRoomAdmin() || roomActionInFlight) return;
+  if (!state.currentRoom || !can("voting_reveal") || roomActionInFlight) return;
   roomActionInFlight = true;
   try {
     await doReveal();
@@ -465,7 +473,7 @@ async function doReveal(): Promise<void> {
 }
 
 export async function handleReset(): Promise<void> {
-  if (!state.currentRoom || !isRoomAdmin() || roomActionInFlight) return;
+  if (!state.currentRoom || !can("voting_reset") || roomActionInFlight) return;
   roomActionInFlight = true;
   try {
     await doReset();
@@ -487,10 +495,10 @@ async function doReset(): Promise<void> {
   showToast("Reset complete");
 }
 
-/** admin ของห้อง (PO + deputy): ล้างตัวนับพูดทั้งห้อง (reset round) — ทุกคนกลับเป็น 0
+/** ผู้มีสิทธิ์ speaker_clear_counts: ล้างตัวนับพูดทั้งห้อง (reset round) — ทุกคนกลับเป็น 0
  *  ใช้ตอนอยากเริ่มรอบการหมุนเวียนผู้พูดใหม่ด้วยมือ */
 export async function handleClearSpeakerCounts(): Promise<void> {
-  if (!state.currentRoom || !isRoomAdmin()) return;
+  if (!state.currentRoom || !can("speaker_clear_counts")) return;
   await update(ref(db, `rooms/${state.currentRoom}`), { speakerCounts: null });
   showToast("🎤 ล้างตัวนับพูดแล้ว (เริ่มรอบใหม่)");
 }
@@ -654,7 +662,7 @@ let lastRoomData: RoomData | null = null;
  *  label แสดง "QA no need test" แทนค่า/✗ ของ QA */
 function renderSaveButton(roomData: RoomData): void {
   const showSaveBtn =
-    isRoomAdmin() &&
+    can("clickup_save_points") &&
     FEATURES.clickup &&
     state.currentRoom !== ADMIN_ROOM &&
     (roomData.revealed || false) &&
@@ -719,6 +727,13 @@ export function refreshSaveButtonState(): void {
   if (lastRoomData) renderSaveButton(lastRoomData);
 }
 
+/** Re-render UI ทั้งห้องจาก room snapshot ล่าสุด — ใช้ตอน permission เปลี่ยนแบบ
+ *  real-time (super admin ให้/เพิกถอนสิทธิ์) เพราะการเปลี่ยน permission ไม่ไปแตะ
+ *  ข้อมูลห้อง onValue ของห้องจึงไม่ยิง tick เอง — เรียกผ่าน onPermissionsChanged */
+export function rerenderFromLastRoomData(): void {
+  if (lastRoomData) updateUI(lastRoomData);
+}
+
 export function updateUI(roomData: RoomData): void {
   const users = roomData.users || {};
   const revealed = roomData.revealed || false;
@@ -733,12 +748,12 @@ export function updateUI(roomData: RoomData): void {
 
   detectJoinLeave(users);
 
-  // Reveal/Reset/ลบห้อง — admin ของห้อง (PO + deputy เช่น Dev Cing) ใช้ได้เหมือนกันทุกอย่าง
-  const adminVisible = isRoomAdmin() ? "" : "none";
-  btnReveal.style.display = adminVisible;
-  btnReset.style.display = adminVisible;
+  // Reveal/Reset/ลบห้อง — แยกสิทธิ์ราย action ตาม permission engine
+  // (super admin แก้สิทธิ์ real-time → updateUI ถูกเรียกใหม่ผ่าน onPermissionsChanged)
+  btnReveal.style.display = can("voting_reveal") ? "" : "none";
+  btnReset.style.display = can("voting_reset") ? "" : "none";
   const btnDeleteRoom = document.getElementById("btn-delete-room") as HTMLButtonElement;
-  if (btnDeleteRoom) btnDeleteRoom.style.display = adminVisible;
+  if (btnDeleteRoom) btnDeleteRoom.style.display = can("room_delete") ? "" : "none";
 
   // ClickUp task banner (ทุกคน) + ปุ่มบันทึกคะแนน (PO เท่านั้น — หลัง reveal และมี task ปัจจุบัน)
   lastRoomData = roomData;
@@ -785,7 +800,7 @@ export function updateUI(roomData: RoomData): void {
   if (locked && revealed) {
     statusDot.className = "status-dot locked";
     statusText.textContent = "Voting locked — Results revealed";
-    if (isRoomAdmin()) btnReveal.style.display = "none";
+    if (can("voting_reveal")) btnReveal.style.display = "none";
     // ทุกคนเห็นปุ่ม Unlock (แสดง countdown) — แต่กดได้เฉพาะ admin ของห้อง (PO + deputy)
     addRevoteButton();
     const revealTime = roomData.revealTime ?? null;
@@ -802,7 +817,7 @@ export function updateUI(roomData: RoomData): void {
   } else if (locked) {
     statusDot.className = "status-dot locked";
     statusText.textContent = "Voting locked";
-    if (isRoomAdmin()) btnReveal.style.display = "none";
+    if (can("voting_reveal")) btnReveal.style.display = "none";
   } else if (taskGate) {
     cancelUnlockTimer();
     // ยังไม่ได้ดึงการ์ด — แจ้งในแถวสถานะ (ที่เดียวกับ "Voting locked") ให้สมาชิก
@@ -842,12 +857,17 @@ export function updateUI(roomData: RoomData): void {
   }
 
   const disableVoting = locked || taskGate || qaGate || devGate || uxGate;
-  cardsDisabled = disableVoting; // renderCards ใช้ re-apply ตอน re-render กลางคัน
+  // permission แยกการ์ด fixed (voting_vote) กับการ์ด custom (voting_custom_vote)
+  const voteAllowed = can("voting_vote");
+  const customVoteAllowed = can("voting_custom_vote");
+  const cardsAllDisabled = disableVoting || (!voteAllowed && !customVoteAllowed);
+  cardsDisabled = cardsAllDisabled; // renderCards ใช้ re-apply ตอน re-render กลางคัน
   document.querySelectorAll(".poker-card").forEach((el) => {
-    el.classList.toggle("disabled", disableVoting);
+    if (el.classList.contains("custom-card")) return; // custom จัดการที่ input ด้านล่าง
+    el.classList.toggle("disabled", disableVoting || !voteAllowed);
   });
   document.querySelectorAll(".custom-point-input").forEach((el) => {
-    (el as HTMLInputElement).disabled = disableVoting;
+    (el as HTMLInputElement).disabled = disableVoting || !customVoteAllowed;
   });
 
   if (state.currentUser && users[state.currentUser.uid]) {
@@ -1012,7 +1032,7 @@ export function updateUI(roomData: RoomData): void {
     if (lastVoterUids.has(uid)) {
       card.appendChild(buildLastVoterLabel());
     }
-    if (isRoomAdmin() && uid !== state.currentUid) {
+    if (can("room_kick_member") && uid !== state.currentUid) {
       card.appendChild(buildKickButton(uid, user));
     }
     card.appendChild(statusDot);
@@ -1115,11 +1135,11 @@ export function updateUI(roomData: RoomData): void {
           micRow.remove();
         }
 
-        // Sync kick button: add/remove based on whether the current viewer is
-        // room admin (PO + deputy เช่น Dev Cing). The confirm modal reads the
-        // name from the DOM at click time, so there's no inline text to sync.
+        // Sync kick button: add/remove based on whether the current viewer can
+        // kick (room_kick_member). The confirm modal reads the name from the
+        // DOM at click time, so there's no inline text to sync.
         const kickBtn = existing.querySelector<HTMLElement>(".btn-kick");
-        const shouldHaveKick = isRoomAdmin() && uid !== state.currentUid;
+        const shouldHaveKick = can("room_kick_member") && uid !== state.currentUid;
         if (shouldHaveKick && !kickBtn) {
           const btn = buildKickButton(uid, user);
           if (statusDotEl) existing.insertBefore(btn, statusDotEl);
@@ -1184,22 +1204,22 @@ export function updateUI(roomData: RoomData): void {
 function addRevoteButton(): void {
   const existing = document.getElementById("btn-revote") as HTMLButtonElement | null;
   // ปุ่มถูกสร้างค้างไว้แล้ว (เช่น ออกแล้วเข้าห้องใหม่ใน session เดียวกัน) — sync สิทธิ์
-  // ให้ตรงกับตัวตนปัจจุบัน เผื่อ role/realName เปลี่ยนไประหว่างนั้น
+  // ให้ตรงกับ permission ปัจจุบัน เผื่อสิทธิ์เปลี่ยนไประหว่างนั้น (real-time)
   if (existing) {
-    existing.disabled = !isRoomAdmin();
+    existing.disabled = !can("voting_unlock");
     return;
   }
 
-  // Unlock ก่อนครบเวลา — สิทธิ์เดียวกับ Reveal (PO + deputy ตาม isRoomAdmin)
-  const canUnlock = isRoomAdmin();
+  // Unlock ก่อนครบเวลา — สิทธิ์ voting_unlock (เห็น countdown ได้ทุกคน กดได้ตามสิทธิ์)
+  const canUnlock = can("voting_unlock");
   const revoteBtn = document.createElement("button");
   revoteBtn.id = "btn-revote";
   revoteBtn.className = "btn btn-revote";
   revoteBtn.textContent = "🔓 Auto-unlock…";
-  // คนที่ไม่ใช่ admin ของห้องเห็น countdown ในปุ่มเหมือนกัน แต่กดไม่ได้ (disabled)
+  // คนที่ไม่มีสิทธิ์เห็น countdown ในปุ่มเหมือนกัน แต่กดไม่ได้ (disabled)
   if (!canUnlock) revoteBtn.disabled = true;
   revoteBtn.addEventListener("click", async () => {
-    if (!state.currentRoom || !isRoomAdmin()) return;
+    if (!state.currentRoom || !can("voting_unlock")) return;
     cancelUnlockTimer();
     try {
       await update(ref(db, `rooms/${state.currentRoom}`), {

@@ -26,7 +26,8 @@
 | `src/voting.ts` | Card rendering, vote actions, participant grouping, results, `pickSpeakers` |
 | `src/chat.ts` | Chat init/destroy, messages, typing indicator, emoji picker, reply |
 | `src/reactions.ts` | Live floating reactions, message reactions, quick reaction popups |
-| `src/members.ts` | Member registry (`members/` node): listener + cache (hydrate จาก localStorage ทันทีตอนโหลด + retry/watchdog ถ้า listener ค้าง), CRUD, name lookup per role |
+| `src/members.ts` | Member registry (`members/` node): listener + cache (hydrate จาก localStorage ทันทีตอนโหลด + retry/watchdog ถ้า listener ค้าง), CRUD, name lookup per role, `getMemberById`/`getMemberIdByName` (permission อ้างอิง member ID) |
+| `src/permissions/` | 🛡️ Member Permission Management: `types.ts` (type ทั้งหมด) · `registry.ts` (38 permission keys + audited defaults — single source of truth) · `resolver.ts` (pure resolver 6 ระดับ) · `store.ts` (Firebase adapter + transaction save + audit) · `session.ts` (`can()` API + real-time + legacy deputy cutover) · `adminUi.ts` (modal/matrix/audit/migration UI) · `migration.ts` (deputy migration dry-run/idempotent/cutover) |
 | `src/couponCalc.ts` | คูปองส่วนลด TA — engine คำนวณ + validation 17 ข้อ (pure module พอร์ตสูตร Excel coupon-uat/references, ไม่แตะ DOM/Firebase) |
 | `src/couponTestdata.ts` | Test Cases 24 เคส + expected values จากไฟล์ Excel "UAT คูปองส่วนลด TA(BOTH).xlsx" |
 | `src/couponUat.ts` | หน้า Coupon UAT: เครื่องคำนวณ + test runner — tab ใน Super Admin Panel + standalone `?coupon=1` (มิเรอร์ pattern qaTool.ts) |
@@ -44,6 +45,7 @@
 - `pnpm test:e2e` — Playwright E2E ฟีเจอร์ห้อง (ต้องรัน dev server :5173 ก่อน — ใช้ห้อง Cold)
 - `pnpm test:e2e:save` — Playwright E2E บันทึก ClickUp ครบวงจร (ต้องมี dev server + backend :3000 + token; สร้างการ์ด `[E2E-TEST]` ใน Kitsune Sprint แล้วลบคืนตอนจบ)
 - `pnpm test:e2e:noneedtest` — Playwright E2E No Need Test (tag + comment format + ไม่แตะ QA field; self-cleaning เหมือนชุด save)
+- `pnpm test:e2e:perms` — Playwright E2E ระบบสิทธิ์ ⚠️ เขียน `admin/memberPermissions` จริง — รันหลังอนุมัติเจ้าของเท่านั้น
 - `firebase deploy` — deploy to Firebase Hosting (prod)
 
 ## Backend (ClickUp proxy — backend/)
@@ -76,13 +78,19 @@ app.ts ← everything (orchestrator)
 ```
 rooms/{roomId}/
   createdAt, revealed, locked, autoUnlockSeconds, revealTime, drinkers
-  users/{uid}/ — name (ชื่อเล่น), realName (ชื่อจริงจาก member list, nullable), role, vote, online, lastSeen
+  users/{uid}/ — name (ชื่อเล่น), realName (ชื่อจริงจาก member list, nullable), memberId (push key ของ member, nullable — ใช้อ้างอิง permission), role, vote, online, lastSeen
   messages/{pushId}/ — text, senderName, senderUid, senderRole, type ("user"|"system"), timestamp, replyTo
     reactions/{emoji}/{uid} — senderName (toggle on/off)
   typing/{uid}/ — name, timestamp
   liveReactions/{pushId}/ — emoji, senderName, senderUid, timestamp
 
 members/{pushId}/ — name, role ("po"|"dev"|"qa"|"ux")  ← ถาวร อยู่นอก rooms/ (รอด clear-all)
+
+admin/  ← สิทธิ์ทั้งหมดอยู่นอก rooms/ = รอดการล้างห้อง/clear-all/scheduled cleanup
+  rolePermissions/{po|dev|qa|ux}/{permissionKey} — sparse template override (default = audited ใน registry.ts) + _updatedAt/_updatedBy (concurrency guard — reader ต้องกรอง key _*)
+  memberPermissions/{memberId}/ — accessRole ("po"|"dev"|"qa"|"ux"|"actual", ไม่มี=ตาม actual) + global/{key} (explicit override) + rooms/{roomId}/accessRole + overrides/{key} + updatedAt/updatedBy/schemaVersion
+  permissionAuditLogs/{pushId}/ — audit ทุกการเปลี่ยนสิทธิ์ (actor=session reference)
+  permissionMigrations/deputy/completedAt — legacy deputy cutover flag
 ```
 
 ## Features
@@ -106,24 +114,33 @@ members/{pushId}/ — name, role ("po"|"dev"|"qa"|"ux")  ← ถาวร อย
 - **Auto-unlock**: Timer after reveal, configurable per room
 - **Themes**: Dark (default) / Light toggle
 
-## PO Access & Deputy (สิทธิ์ผู้ดูแลห้อง) — AI อ่านก่อนแตะเรื่องสิทธิ์
-> Requirement จากเจ้าของโปรเจกต์: **deputy ต้องได้สิทธิ์เหมือน PO ทุกอย่างในห้อง** — ถ้าเพิ่มสิทธิ์ใหม่ให้ PO ต้องให้ deputy ด้วยเสมอ
+## Member Permission Management (ระบบสิทธิ์) — AI อ่านก่อนแตะเรื่องสิทธิ์
+> อัปเดต 2026-11-28: สิทธิ์ในห้อง poker ทุก action กำกับด้วย **Permission Engine** (`src/permissions/`) —
+> super admin จัดการผ่านหน้าเว็บ (Super Admin Panel > Member) โดยไม่ต้องแก้โค้ด/deploy
+> เอกสารเต็ม: `docs/member-permission-implementation.md`
 
-**กลไก:** `isPO()` (role po/admin) ⊂ `isRoomAdmin()` (PO + deputy) — ฟีเจอร์ในห้อง poker ทุกอย่าง **gate ด้วย `isRoomAdmin()` เท่านั้น** (อย่าใช้ `isPO()` กับสิทธิ์ใหม่) · ตัวตน deputy ตรวจ uid จาก `PO_DEPUTY_UIDS` ก่อน แล้ว realName จาก `PO_DEPUTY_REAL_NAMES` (ต้อง join เป็น role **dev** เท่านั้น) — ทั้งคู่อยู่ที่ `src/constants.ts`
+**แนวคิดหลัก:**
+- **Actual Role** (po/dev/qa/ux ตอน join) = การจัดกลุ่มโหวต/คะแนน/ClickUp/No Need — ไม่มีวันถูก access role เปลี่ยน
+- **Access Role** (po/dev/qa/ux/actual) = permission template เท่านั้น — ตั้งได้ทั้ง Global + Per-Room
+- **Override ราย action** (Inherit/Allow/Deny) ทั้ง Global + Per-Room — เก็บเฉพาะ explicit (reset = ลบ key)
+- ลำดับ resolve (สูงสุดชนะ): Room Override → Global Override → Room Access Role → Global Access Role → Actual Role Template → Audited Default (`resolver.ts`)
+- **การโหวตใช้ actual role template เป็นฐานเสมอ** (`actualRoleOnly`) — Dev ที่ใช้ access PO ยังโหวตในฐานะ Dev; จำกัดได้ผ่าน override ราย action เท่านั้น
+- ผูก **Member ID** (push key ของ `members/`) ไม่ใช่ชื่อ — เปลี่ยนชื่อสิทธิ์ไม่หาย · ลบสมาชิกแล้วเพิ่มชื่อเดิม (id ใหม่) ไม่สืบทอดสิทธิ์
 
-**สิทธิ์ PO/deputy ครบทุกอย่าง (อัปเดต 2026-11-16):**
-- ส่วนตั้งค่า (settings modal): auto-unlock, การ์ด custom ทั้งห้อง
-- Reveal / Reset / Unlock ก่อนครบเวลา / เตะคนออก (ปุ่มบนการ์ดสมาชิก)
-- สลับโหมด **Groom / Pre-Groom** (toggle + `handleSetGroomMode`)
-- **บันทึก point ลง ClickUp** (ปุ่ม + `handleSaveToClickUp`)
-- ดึง/เคลียร์ task ClickUp · นำ task เก่ามา groom ใหม่ · ล้างประวัติ task ทั้งหมด
-- Toggle No Need Task / No Need Test / No Need Dev / No Need UX/UI / Hot Fix
-- **ลบห้อง** (bottom bar + ใน settings) · ล้างตัวนับพูด (speaker rotate)
-- เห็นแถบเตือน "ยังไม่ได้เลือกการ์ด" (task-required reminder)
+**ใช้ยังไง (สำหรับ AI เวลาเพิ่ม/แก้ฟีเจอร์):**
+1. เพิ่ม action ใหม่ → เพิ่ม entry ใน `src/permissions/registry.ts` (key + category + default 4 role — ถอดจากพฤติกรรมเดิม) + เพิ่ม key ใน `PermissionKey` union (`types.ts`)
+2. ที่จุดใช้งาน (UI render + handler) เรียก `can("your_key")` จาก `src/permissions/session.ts` — ทั้งสองที่ ห้ามซ่อนปุ่มอย่างเดียว
+3. สิทธิ์เปลี่ยนแบบ real-time: `onPermissionsChanged` ทำ UI refresh ให้แล้ว (room.ts ต่อกับ `rerenderFromLastRoomData` + `applyFeatureFlags`) — handler ตรวจสิทธิ์ใหม่ทุกครั้งที่กดอยู่แล้ว
 
-**เพิ่ม deputy คนใหม่:** แก้ `PO_DEPUTY_REAL_NAMES` (ชื่อจริงตาม member list) หรือ `PO_DEPUTY_UIDS` (ล็อกตามเครื่อง) ที่ `src/constants.ts` — สิทธิ์ทั้งหมดข้างบนมาอัตโนมัติ ไม่ต้องแต้จุดอื่น · ทดสอบ: `src/__tests__/permissions.test.ts` + describe "Dev Cing (deputy)" ใน noNeedCheckboxes/updateUI
+**หมายเหตุสิทธิ์ซ้อนกัน (ยังใช้ต่อ):** Room Feature Flags (`rooms/{roomId}/features`) + Super Admin Feature Restrictions (`admin/featurePermissions`) ยังทำงานเหมือนเดิม — permission ของสมาชิกอนุญาตแล้วก็ยังต้องผ่าน feature ของห้อง (เช่น ClickUp ปิด = ใช้ไม่ได้แม้มีสิทธิ์ save) · "สิทธิ์เปิด feature" (settings_toggle_*) กับ "สิทธิ์ใช้ feature" เป็นคนละ key
 
-**ข้อสังเกต:** deputy ยังต้องโหวตเหมือน dev ปกติ (นับเป็นผู้โหวตใน reveal gate และ last-voter) · สิทธิ์เป็น client-side gate ทั้งหมด (DB ไม่มี rules แยกตาม role) · Super Admin console (`isSuperAdmin`) เป็นคนละระบบ ไม่เกี่ยวกับ PO
+**Legacy Deputy (Cing) — สถานะ cutover:**
+- `PO_DEPUTY_REAL_NAMES`/`PO_DEPUTY_UIDS` ยังอยู่ใน `src/constants.ts` — deputy ที่**ยังไม่มี permission profile** ใช้สิทธิ์ผ่าน legacy path (= accessRole PO เสมือน) เพื่อความเข้ากันได้
+- พอมี profile แล้ว legacy ถูกเพิกเฉย → **revoke/แก้สิทธิ์ deputy ทำผ่านหน้าเว็บได้เลย** (ปุ่มโล่ใน Super Admin > Member > รายชื่อ)
+- ย้ายของเดิมทั้งหมด: ปุ่ม "🔄 Deputy Migration" (Dry Run → Migrate → Complete Cutover) ใน Super Admin > Member — หลัง cutover ปิด legacy path ทั้งระบบ (ถอด constants ได้ใน commit ถัดไป)
+- `isPO()`/`isRoomAdmin()` เหลือใช้เป็น business-logic helper (เช่น grouping) เท่านั้น — **ห้ามใช้เป็น gate สิทธิ์ของฟีเจอร์ใหม่ ให้ใช้ `can()`**
+
+**Super Admin** (`isSuperAdmin` — ชื่อ admin889 + role admin + ห้อง admin) เป็นระบบแยก: Access Role = PO **ไม่มีสิทธิ์เข้า panel/แก้ template ได้** (ไม่มี permission key ไหนแตะ)
 
 ## Architecture Patterns
 - Shared state via `state` object in `state.ts` (no state library)

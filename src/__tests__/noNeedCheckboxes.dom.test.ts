@@ -20,6 +20,9 @@ const h = vi.hoisted(() => {
 
 vi.mock("../firebase", () => ({
   db: {},
+  // auth ใช้โดย clickup.api() → authBlock() (backend authorization) — mock เป็น
+  // ไม่มี user = ส่ง idToken null ไปกับ body ได้โดยไม่ throw
+  auth: { currentUser: null },
   ref: vi.fn((...parts: unknown[]) => ({
     path: parts.filter((p) => typeof p === "string").join("/"),
   })),
@@ -54,6 +57,26 @@ vi.mock("../ui", () => ({
 }));
 vi.mock("../chat", () => ({ sendSystemMessage: vi.fn(async () => {}) }));
 vi.mock("../sounds", () => ({ playSound: vi.fn(), sendSound: vi.fn() }));
+// Permission engine — จำลอง legacy semantics (no profile/templates + deputy):
+// can() = isRoomAdmin() ? PO template : audited default ของ actual role
+// (เทสเดิมตั้งสิทธิ์ผ่าน state.currentRole/realName — ทำงานเหมือนเดิมทุกประการ)
+vi.mock("../permissions/session", async () => {
+  const stateMod = await import("../state");
+  const { PERMISSION_ENTRIES, normalizeTemplateRole } = await import("../permissions/registry");
+  return {
+    can: (key: string): boolean => {
+      const entry = PERMISSION_ENTRIES.get(key as never);
+      if (!entry) return false;
+      if (stateMod.isRoomAdmin()) return entry.default.po;
+      const role = normalizeTemplateRole(stateMod.state.currentRole);
+      if (!role) return false;
+      return entry.default[role];
+    },
+    initPermissionSession: vi.fn(),
+    destroyPermissionSession: vi.fn(),
+    onPermissionsChanged: vi.fn(() => () => {}),
+  };
+});
 
 // โหลด markup จริงก่อน import โมดูลที่อ่าน element ตอนโหลด (dom.ts)
 document.body.innerHTML = html

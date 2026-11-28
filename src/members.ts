@@ -141,6 +141,23 @@ export function isKnownMemberName(name: string, role: MemberRole): boolean {
   return getMemberNamesByRole(role).includes(name.trim());
 }
 
+/** หาสมาชิกจาก push key (id) — ใช้อ้างอิง permission profile ตอน join
+ *  คืน null = id ไม่มีอยู่ (ถูกลบไปแล้ว / ค่าเก่า) */
+export function getMemberById(id: string | null | undefined): Member | null {
+  if (!id) return null;
+  const m = membersCache[id];
+  return m && typeof m.name === "string" ? m : null;
+}
+
+/** หา id ของชื่อ+role แรกที่ตรงกัน — ใช้ restore การเลือกหลัง refresh
+ *  (ชื่อซ้ำข้ามคอลัมน์ได้แต่ซ้ำใน role เดียวกันไม่ได้ → name+role ชี้คนเดียว) */
+export function getMemberIdByName(name: string, role: MemberRole): string | null {
+  const found = Object.entries(membersCache).find(
+    ([, m]) => m?.role === role && m.name === name.trim(),
+  );
+  return found ? found[0] : null;
+}
+
 /** เพิ่มสมาชิก — ไม่รับชื่อซ้ำใน role เดียวกัน */
 export async function addMember(name: string, role: MemberRole): Promise<boolean> {
   const trimmed = name.trim();

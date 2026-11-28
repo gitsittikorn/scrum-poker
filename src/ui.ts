@@ -1,5 +1,5 @@
 import { db, ref, get, update } from "./firebase";
-import { state, isRoomAdmin, isSuperAdmin } from "./state";
+import { state, isSuperAdmin } from "./state";
 import {
   toastEl,
   settingsModal,
@@ -35,6 +35,8 @@ import {
 } from "./dom";
 import { TOAST_DURATION_MS, AUTO_UNLOCK_SECONDS, FEATURES } from "./config";
 import { DEFAULT_POKER_CARDS } from "./constants";
+import { can } from "./permissions/session";
+import type { PermissionKey } from "./permissions/types";
 import { hasConfiguredCards } from "./utils";
 import type { User, FeatureFlags, FeaturePermissions, ConfirmModalOptions, CardDef } from "./types";
 import { forceCloseChat } from "./chat";
@@ -93,6 +95,18 @@ export function saveUsername(name: string): void {
   localStorage.setItem("scrum-poker-username", name);
   localStorage.setItem("scrum-poker-role", roleSelect.value);
 }
+
+/** Map feature toggle → permission key (สิทธิ์ "ตั้งค่า" แยกจาก "ใช้ฟีเจอร์" —
+ *  member อาจใช้ chat ได้แต่ตั้งค่าเปิด/ปิด chat ของห้องไม่ได้) */
+const SETTINGS_TOGGLE_FEATURES: [keyof FeaturePermissions, PermissionKey][] = [
+  ["poker", "settings_toggle_poker"],
+  ["chat", "settings_toggle_chat"],
+  ["react", "settings_toggle_reaction"],
+  ["sound", "settings_toggle_sound"],
+  ["wheel", "settings_toggle_wheel"],
+  ["speakerRotate", "settings_toggle_speaker_rotation"],
+  ["clickup", "settings_toggle_clickup"],
+];
 
 /** Apply admin permission to a feature toggle — disable + show badge if not allowed */
 function applyPermissionToToggle(
@@ -253,10 +267,13 @@ export async function openSettings(): Promise<void> {
 
   document.getElementById("super-admin-settings")?.classList.add("hidden");
 
-  // Sync section visibility ตาม role/feature ก่อน — แล้วค่อยเปิด modal (ไม่ flash section ผิด)
-  // ส่วนตั้งค่าเปิดให้ PO + deputy (isRoomAdmin — req Dev Cing Permission)
-  document.getElementById("btn-settings-save")!.classList.toggle("hidden", !isRoomAdmin());
-  document.getElementById("settings-auto-unlock-group")!.classList.toggle("hidden", !isRoomAdmin());
+  // Sync section visibility ตาม permission ก่อน — แล้วค่อยเปิด modal (ไม่ flash section ผิด)
+  // ส่วนตั้งค่าเปิดให้ผู้มีสิทธิ์ settings อย่างน้อย 1 อย่าง (PO ตาม template + ผู้ได้รับมอบ)
+  const canAutoUnlock = can("settings_auto_unlock");
+  const anyTogglePerm = SETTINGS_TOGGLE_FEATURES.some(([, key]) => can(key));
+  const anySettingsPerm = canAutoUnlock || anyTogglePerm;
+  document.getElementById("btn-settings-save")!.classList.toggle("hidden", !anySettingsPerm);
+  document.getElementById("settings-auto-unlock-group")!.classList.toggle("hidden", !canAutoUnlock);
 
   const userSettings = document.getElementById("user-settings")!;
   userSettings.classList.toggle("hidden", !FEATURES.sound);
@@ -267,15 +284,15 @@ export async function openSettings(): Promise<void> {
     renderSoundShortcutSlots();
   }
 
-  adminSettings.classList.toggle("hidden", !isRoomAdmin());
+  adminSettings.classList.toggle("hidden", !anyTogglePerm);
 
   // เปิด modal ทันทีหลังตั้ง section visibility — ข้อมูลโหลด async ทีหลัง
   settingsModal.classList.add("active");
   const gen = ++settingsLoadGen;
   setSettingsLoading(true);
   try {
-    // Async: โหลดค่า PO-only fields แบบ parallel (1 round-trip แทน 4 sequential)
-    if (isRoomAdmin()) {
+    // Async: โหลดค่า admin-only fields แบบ parallel (1 round-trip แทน 4 sequential)
+    if (anySettingsPerm) {
       const [autoSnap, featuresSnap, cleanupSnap, permissions] = await Promise.all([
         get(ref(db, `rooms/${state.currentRoom}/autoUnlockSeconds`)),
         get(ref(db, `rooms/${state.currentRoom}/features`)),
@@ -313,6 +330,21 @@ export async function openSettings(): Promise<void> {
       applyPermissionToToggle(featureWheel, toggleLabelWheel, permissions.wheel);
       applyPermissionToToggle(featureSpeaker, toggleLabelSpeaker, permissions.speakerRotate);
       applyPermissionToToggle(featureClickup, toggleLabelClickup, permissions.clickup);
+      // สิทธิ์ระดับสมาชิก (settings_toggle_*) ซ้อนอีกชั้น: super admin ไม่ล็อก แต่
+      // member ไม่มีสิทธิ์ toggle feature นั้น → disable ด้วย (badge แสดงจาก layer
+      // super admin เท่านั้น — layer นี้เงียบ ๆ กันสับสนว่าเป็น admin-only)
+      const memberToggleBoxes: [HTMLInputElement, PermissionKey][] = [
+        [featurePoker, "settings_toggle_poker"],
+        [featureChat, "settings_toggle_chat"],
+        [featureReact, "settings_toggle_reaction"],
+        [featureSound, "settings_toggle_sound"],
+        [featureWheel, "settings_toggle_wheel"],
+        [featureSpeaker, "settings_toggle_speaker_rotation"],
+        [featureClickup, "settings_toggle_clickup"],
+      ];
+      for (const [box, permKey] of memberToggleBoxes) {
+        if (!box.disabled && !can(permKey)) box.disabled = true;
+      }
       cleanupTimeInput.value = cleanupSnap.exists() ? cleanupSnap.val() : "19:00";
     }
   } finally {
@@ -334,8 +366,8 @@ export async function saveSettings(): Promise<void> {
 
   const updates: Record<string, unknown> = {};
 
-  // Auto-unlock — only save if PO/deputy (ส่วนตั้งค่าเดียวกัน — isRoomAdmin)
-  if (isRoomAdmin()) {
+  // Auto-unlock — บันทึกเฉพาะผู้มีสิทธิ์ settings_auto_unlock
+  if (can("settings_auto_unlock")) {
     const val = parseInt(settingsInput.value, 10);
     if (val < 5 || val > 300) {
       showToast("ค่าต้องอยู่ระหว่าง 5-300 วินาที");
@@ -344,17 +376,22 @@ export async function saveSettings(): Promise<void> {
     updates.autoUnlockSeconds = val;
   }
 
-  // Save admin settings if PO/deputy
-  if (isRoomAdmin()) {
-    // Only save features that PO is allowed to control (not disabled by admin)
+  // Feature toggles — บันทึกเฉพาะ feature ที่ (1) super admin ไม่ล็อก (disabled
+  // จาก featurePermissions) และ (2) member มีสิทธิ์ settings_toggle_* ของ feature นั้น
+  {
+    const toggles: [keyof FeaturePermissions, HTMLInputElement, PermissionKey][] = [
+      ["poker", featurePoker, "settings_toggle_poker"],
+      ["chat", featureChat, "settings_toggle_chat"],
+      ["react", featureReact, "settings_toggle_reaction"],
+      ["sound", featureSound, "settings_toggle_sound"],
+      ["wheel", featureWheel, "settings_toggle_wheel"],
+      ["speakerRotate", featureSpeaker, "settings_toggle_speaker_rotation"],
+      ["clickup", featureClickup, "settings_toggle_clickup"],
+    ];
     const features: Record<string, boolean> = {};
-    if (!featurePoker.disabled) features.poker = featurePoker.checked;
-    if (!featureChat.disabled) features.chat = featureChat.checked;
-    if (!featureReact.disabled) features.react = featureReact.checked;
-    if (!featureSound.disabled) features.sound = featureSound.checked;
-    if (!featureWheel.disabled) features.wheel = featureWheel.checked;
-    if (!featureSpeaker.disabled) features.speakerRotate = featureSpeaker.checked;
-    if (!featureClickup.disabled) features.clickup = featureClickup.checked;
+    for (const [key, box, permKey] of toggles) {
+      if (!box.disabled && can(permKey)) features[key] = box.checked;
+    }
     if (Object.keys(features).length > 0) {
       updates["features"] = features;
     }
@@ -382,20 +419,22 @@ export function applyFeatureFlags(): void {
   votingSection?.classList.toggle("hidden", !FEATURES.poker);
   adminControls?.classList.toggle("hidden", !FEATURES.poker);
 
-  // Chat
-  btnBarChat.classList.toggle("hidden", !FEATURES.chat);
-  if (!FEATURES.chat) {
+  // Chat — feature ของห้อง (super admin) + สิทธิ์รายสมาชิก chat_read (UI restriction)
+  const chatAllowed = FEATURES.chat && can("chat_read");
+  btnBarChat.classList.toggle("hidden", !chatAllowed);
+  if (!chatAllowed) {
     forceCloseChat(); // Reset chatOpen boolean + close panel
   }
 
   // React
-  btnBarReact.classList.toggle("hidden", !FEATURES.react);
+  const reactAllowed = FEATURES.react && can("reaction_live");
+  btnBarReact.classList.toggle("hidden", !reactAllowed);
   reactPickerBar.classList.add("hidden");
   const floatingEl = document.getElementById("floating-reactions");
-  floatingEl?.classList.toggle("hidden", !FEATURES.react && !FEATURES.sound);
+  floatingEl?.classList.toggle("hidden", !reactAllowed && !FEATURES.sound);
 
   // Sound
-  btnBarSound.classList.toggle("hidden", !FEATURES.sound);
+  btnBarSound.classList.toggle("hidden", !FEATURES.sound || !can("sound_send"));
   soundPickerBar.classList.add("hidden");
 
   // Wheel
@@ -404,15 +443,15 @@ export function applyFeatureFlags(): void {
 
   // Bottom bar — hide entirely if all features off
   const bottomBar = document.getElementById("bottom-bar");
-  const anyFeature = FEATURES.chat || FEATURES.react || FEATURES.sound || FEATURES.wheel;
+  const anyFeature = chatAllowed || reactAllowed || (FEATURES.sound && can("sound_send")) || FEATURES.wheel;
   bottomBar?.classList.toggle("hidden", !anyFeature);
 
-  // Delete room button — admin ของห้อง (PO + deputy เช่น Dev Cing)
+  // Delete room button — ผู้มีสิทธิ์ room_delete
   const deleteWrapper = document.getElementById("delete-room-wrapper");
-  if (deleteWrapper) deleteWrapper.style.display = isRoomAdmin() ? "" : "none";
-  // Clear speaker-counts button — admin ของห้อง (rotation เปิดอยู่เสมอสำหรับ admin)
+  if (deleteWrapper) deleteWrapper.style.display = can("room_delete") ? "" : "none";
+  // Clear speaker-counts button — ผู้มีสิทธิ์ + rotation เปิดอยู่
   const speakerClearWrapper = document.getElementById("speaker-clear-wrapper");
-  if (speakerClearWrapper) speakerClearWrapper.style.display = (isRoomAdmin() && FEATURES.speakerRotate) ? "" : "none";
+  if (speakerClearWrapper) speakerClearWrapper.style.display = (can("speaker_clear_counts") && FEATURES.speakerRotate) ? "" : "none";
 }
 
 export async function openDbReport(): Promise<void> {

@@ -162,26 +162,51 @@ flowchart TD
 
 ---
 
-## 5. Existing Permission Flow (ระบบสิทธิ์ปัจจุบัน)
+## 5. Permission Flow (ระบบสิทธิ์ — Member Permission Management)
 
-สิทธิ์ที่มีอยู่จริงในโค้ด — 3 ชั้น (ไม่มี permission matrix แบบ granular)
+> อัปเดต 2026-11-28: ระบบสิทธิ์แบบ RBAC + Global/Per-Room Overrides ใช้งานจริงแล้ว
+> (ดูรายละเอียดเต็ม: `docs/member-permission-implementation.md`)
+
+**แนวคิดหลัก — แยก 2 เรื่องออกจากกันเด็ดขาด:**
+- **Actual Role** (po/dev/qa/ux เลือกตอน join) → ใช้กับการจัดกลุ่มโหวต คำนวณคะแนน
+  Consensus/Last voter/Speaker/ClickUp field/No Need × 4 เท่านั้น
+- **Access Role** (permission template) → ใช้กับสิทธิ์เท่านั้น ไม่แตะ business logic
+  (Dev ที่ใช้ access PO ก็ยังโหวตในฐานะ Dev)
 
 ```mermaid
 flowchart TD
-    START["ผู้ใช้เข้าห้อง (role เลือกตอน join)"] --> Q1{"role = po<br/>หรือ admin?"}
+    START["ผู้ใช้เข้าห้อง (actual role + memberId จาก member list)"] --> INIT["initPermissionSession<br/>(permissions/session.ts)<br/>ฟัง profile ตัวเอง + role templates real-time"]
 
-    Q1 -->|"ใช่ = isPO()"| PO["PO · สิทธิ์เต็มของห้อง:<br/>Reveal · Reset · Kick · ลบห้อง<br/>ดึง/เคลียร์ task · สลับโหมด groom/pre<br/>💾 บันทึก ClickUp · ปุ่มบันทึกโชว์เฉพาะ PO"]
-    Q1 -->|"ไม่"| Q2{"deputy?<br/>(uid ใน PO_DEPUTY_UIDS หรือ<br/>realName ใน PO_DEPUTY_REAL_NAMES<br/>และ role = dev)"}
+    INIT --> CAN["action ทุกอันถาม can(permissionKey)<br/>เดียวกันทั้ง UI render + handler"]
 
-    Q2 -->|"ใช่ = isRoomAdmin()"| DEP["Dev deputy (เช่น Cing):<br/>เห็น/ใช้ checkbox No Need Task/Test/Dev/UX<br/>เปิด settings ส่วนตั้งค่าห้องได้<br/>· เห็นแถบเตือนดึง task<br/>(❌ ไม่ได้แทน PO ในการบันทึก/Reveal)"]
-    Q2 -->|"ไม่"| MEMBER["สมาชิกทั่วไป (dev/qa/ux):<br/>โหวต · แชท · react · เสียง<br/>ดู banner/history/wheel ได้<br/>ไม่เห็น checkbox ทั้งหมด"]
+    CAN --> R1{"1. Room Override?<br/>rooms/{roomId}/overrides/{key}"}
+    R1 -->|"มี"| OUT["ใช้ค่านั้น (allow/deny)"]
+    R1 -->|"ไม่มี"| R2{"2. Global Override?<br/>global/{key}"}
+    R2 -->|"มี"| OUT
+    R2 -->|"ไม่มี"| R3{"3. Room Access Role<br/>(actual = ใช้ actual role โดยเฉพาะ<br/>ไม่มี = สืบทอด 4)"}
+    R3 --> R4{"4. Global Access Role<br/>(ไม่มี = actual role)"}
+    R4 --> R5["5. Template ของ role ที่ได้<br/>(DB: admin/rolePermissions ทับ<br/>audited default)"}
 
-    START --> Q3{"เข้าห้อง admin"}
-    Q3 -->|"ชื่อ = SUPER_ADMIN_NAME<br/>และ role = admin"| SA["Super Admin:<br/>panel ตั้งค่าทุกห้อง (features)<br/>config การ์ด poker ทั้งระบบ<br/>member list 5 คอลัมน์ · Wheel room"]
-    Q3 -->|"ไม่ผ่านเงื่อนไข"| BLOCK["บล็อก: ต้องใช้ชื่อและ Role admin เท่านั้น"]
+    R5 --> VOTE{"action เป็นการโหวต?<br/>(voting_vote / custom)"}
+    VOTE -->|"ใช่ — ใช้ actual role เป็นฐานเสมอ"| OUT2["allow/deny ตาม template ของ<br/>actual role (override ราย action<br/>จำกัดได้ · access role ไม่แตะ)"]
+    VOTE -->|"ไม่"| OUT
 
-    NOTE["หมายเหตุ: ระบบยังไม่มี Full Granular Permission Management<br/>(ยังไม่ได้พัฒนา — ตามข้อตกลงของงาน audit ครั้งนี้)"]
+    LEGACY["Legacy deputy cutover:<br/>deputy เดิม (constants) ไม่มี profile<br/>= profile เสมือน accessRole PO<br/>· มี profile แล้ว → legacy เฉย<br/>· migration ปิด flag ถาวรได้"] -.-> R4
+
+    SA["Super Admin (admin room):<br/>แยกระบบ — ไม่มี permission key<br/>ใดๆ แตะ panel นี้ได้"]
 ```
+
+**ข้อมูล:** `admin/rolePermissions/{role}/{key}` (sparse) ·
+`admin/memberPermissions/{memberId}` (accessRole + global + rooms) ·
+`admin/permissionAuditLogs` · ทั้งหมดอยู่นอก `rooms/` = รอดการล้างห้อง/cleanup
+
+**38 permission keys** ดูที่ `src/permissions/registry.ts` (single source of truth)
+— เพิ่ม action ใหม่ = เพิ่ม 1 entry ใน registry แล้วเรียก `can(key)` ที่จุดใช้งาน
+
+**Backend (Express proxy):** `backend/permission.js` ตรวจ Firebase ID token +
+room membership (env `CLICKUP_REQUIRE_AUTH=1` เปิดใช้) — per-key resolution
+ฝั่ง server ต้องใช้ firebase-admin + security rules (future work ตามรายงาน)
+
 
 ---
 

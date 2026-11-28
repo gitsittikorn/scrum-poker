@@ -22,6 +22,7 @@ import {
   limitToLast,
   ref,
   remove,
+  runTransaction,
   serverTimestamp,
   set,
   update,
@@ -62,5 +63,6 @@ export {
   setPersistence,
   browserSessionPersistence,
   signInAnonymously,
+  runTransaction,
   update,
 };

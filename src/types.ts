@@ -10,6 +10,10 @@ export interface User {
   /** ชื่อจริงที่เลือกจาก member list (super admin tab Member) — ใช้ใน ClickUp + ห้อง Wheel
    *  null = ห้องที่ไม่บังคับ (Wheel/TQM) หรือข้อมูลเก่า → fallback เป็น name */
   realName?: string | null;
+  /** push key ของ members/{id} ที่เลือกตอน join — ใช้อ้างอิง permission profile
+   *  (admin/memberPermissions/{memberId}) · null/undefined = ไม่ได้เลือกสมาชิก
+   *  (ห้อง Wheel/TQM หรือ record เก่าก่อนมีระบบ permission) */
+  memberId?: string | null;
   role: string;
   vote: string | null;
   online: boolean;
@@ -138,6 +142,8 @@ export interface CurrentUser {
   name: string;
   /** ชื่อจริงจาก member list — เขียนลง users/{uid}.realName ตอน join */
   realName?: string | null;
+  /** push key ของ member ที่เลือก (สำหรับ permission profile) — null = ไม่ได้เลือก */
+  memberId?: string | null;
 }
 
 /** รายชื่อสมาชิกถาวร (super admin tab Member) — เก็บที่ members/{pushId}

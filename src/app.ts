@@ -75,7 +75,8 @@ import { FEATURES } from "./config";
 import { SUPER_ADMIN_NAME, DEFAULT_POKER_CARDS, REAL_NAME_ROOMS } from "./constants";
 import { initQaTool, initQaStandalone, isQaStandaloneUrl } from "./qaTool";
 import { initCouponUat, initCouponStandalone, isCouponStandaloneUrl } from "./couponUat";
-import { initMembersListener, onMembersChanged, getMemberNamesByRole } from "./members";
+import { initMembersListener, onMembersChanged, getAllMembers, getMemberIdByName } from "./members";
+import { can } from "./permissions/session";
 import type { MemberRole } from "./types";
 
 /** Banner รูปประจำห้องที่หน้าแรก — แสดงตอนเลือกห้องใน dropdown (ห้องไม่อยู่ในลิสต์ = ไม่แสดง) */
@@ -94,18 +95,28 @@ function refreshRealNameOptions(): void {
     return;
   }
   realnameGroup.style.display = "";
-  const names = getMemberNamesByRole(roleSelect.value as MemberRole);
-  const prev = realnameSelect.value;
-  const saved = localStorage.getItem("scrum-poker-realname") ?? "";
+  const role = roleSelect.value as MemberRole;
+  // [id, member] เรียงตามชื่อ a-z — value = memberId (push key), label = ชื่อเหมือนเดิม
+  // ⚠️ value เป็น id ไม่ใช่ชื่อ: ใช้อ้างอิง permission profile — คนที่ถูกลบแล้ว
+  // เพิ่มชื่อเดิมใหม่ (id ใหม่) จะไม่ได้สิทธิ์ของคนเก่า
+  const entries = getAllMembers()
+    .filter(([, m]) => m.role === role)
+    .sort(([, a], [, b]) => a.name.localeCompare(b.name, "th"));
+  const ids = entries.map(([id]) => id);
+  const prev = realnameSelect.value; // id ที่เลือกไว้ (คงไว้เมื่อ member sync ใหม่)
+  const savedName = localStorage.getItem("scrum-poker-realname") ?? "";
+  const savedId =
+    localStorage.getItem("scrum-poker-memberid") ||
+    (savedName ? getMemberIdByName(savedName, role) ?? "" : "");
   realnameSelect.innerHTML = "";
   realnameSelect.add(
-    new Option(names.length === 0 ? "-- ยังไม่มีชื่อใน role นี้ --" : "-- เลือกชื่อ --", ""),
+    new Option(entries.length === 0 ? "-- ยังไม่มีชื่อใน role นี้ --" : "-- เลือกชื่อ --", ""),
   );
-  for (const n of names) realnameSelect.add(new Option(n, n));
+  for (const [id, m] of entries) realnameSelect.add(new Option(m.name, id));
   // คงการเลือกไว้: ตอน member sync ใหม่ (ไม่เคลียร์ที่ผู้ใช้เลือกไว้)
   // fallback ที่เคย save ไว้ตอน join รอบก่อน (เช่น refresh กลางเซสชัน)
-  if (names.includes(prev)) realnameSelect.value = prev;
-  else if (names.includes(saved)) realnameSelect.value = saved;
+  if (prev && ids.includes(prev)) realnameSelect.value = prev;
+  else if (savedId && ids.includes(savedId)) realnameSelect.value = savedId;
 }
 
 function init(): void {
@@ -445,11 +456,11 @@ function bindEvents(): void {
     }
   });
 
-  // React bar
-  btnBarReact.addEventListener("click", () => { if (FEATURES.react) toggleReactPicker(); });
+  // React bar — feature ของห้อง + สิทธิ์รายสมาชิก (reaction_live)
+  btnBarReact.addEventListener("click", () => { if (FEATURES.react && can("reaction_live")) toggleReactPicker(); });
   reactPickerBar.addEventListener("click", (e) => {
     const target = e.target as HTMLElement;
-    if (target.classList.contains("emoji-item") && FEATURES.react) {
+    if (target.classList.contains("emoji-item") && FEATURES.react && can("reaction_live")) {
       const emoji = target.dataset.emoji!;
       // Show floating emoji locally immediately (don't wait for Firebase)
       if (state.currentUser) animateFloatingEmoji(emoji, state.currentUser.name);
@@ -458,11 +469,11 @@ function bindEvents(): void {
     }
   });
 
-  // Sound bar
-  btnBarSound.addEventListener("click", () => { if (FEATURES.sound) toggleSoundPicker(); });
+  // Sound bar — feature ของห้อง + สิทธิ์รายสมาชิก (sound_send)
+  btnBarSound.addEventListener("click", () => { if (FEATURES.sound && can("sound_send")) toggleSoundPicker(); });
   soundPickerBar.addEventListener("click", (e) => {
     const target = (e.target as HTMLElement).closest(".sound-item") as HTMLElement;
-    if (target && FEATURES.sound) {
+    if (target && FEATURES.sound && can("sound_send")) {
       // Play locally immediately (this click is the gesture that unlocks audio) +
       // broadcast to the room + floating emoji (triggerSound does all three)
       triggerSound(target.dataset.file!);
