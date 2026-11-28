@@ -1879,6 +1879,53 @@ button.task-history-po.active {
 }
 
 /* ===== Member Permission Management (super admin > Member) ===== */
+/* Room Manager (super admin > ห้อง) — ฟอร์มเพิ่มห้องแบบกำหนดเอง */
+.room-add-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.room-add-form input[type="text"] {
+  flex: 1;
+  min-width: 160px;
+  padding: 6px 10px;
+  border: 2px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font-size: 0.9rem;
+  outline: none;
+  transition: border-color var(--transition);
+}
+.room-add-form input[type="text"]:focus {
+  border-color: var(--accent);
+}
+.room-add-form .room-require-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.room-add-form .room-require-label input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.room-manage-row .member-row-name {
+  font-weight: 600;
+}
+@media (max-width: 640px) {
+  .room-add-form input[type="text"] {
+    flex: 1 1 100%;
+  }
+}
+
 /* Sub-navigation: Members / Role Templates / Audit Logs */
 .member-sub-tabs {
   display: flex;

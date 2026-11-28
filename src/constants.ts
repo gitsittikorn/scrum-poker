@@ -33,8 +33,8 @@ export const PO_DEPUTY_UIDS: string[] = [];
 /** ห้อง super admin console (ไม่ใช่ห้อง poker) — ไม่แสดงฟีเจอร์ ClickUp */
 export const ADMIN_ROOM = "admin";
 
-/** Bump = เคลียร์ localStorage room → ทุกคนกลับไปหน้าแรกกรอกใหม่ (รอบนี้: Member Permission Management — RBAC + Global/Per-Room Overrides + Deputy Migration + join เก็บ memberId) */
-export const APP_VERSION = "2026-11-28-v1";
+/** Bump = เคลียร์ localStorage room → ทุกคนกลับไปหน้าแรกกรอกใหม่ (รอบนี้: ห้องแบบกำหนดเอง — super admin เพิ่มห้องเองได้ผ่านหน้าเว็บ) */
+export const APP_VERSION = "2026-11-28-v2";
 
 /** ห้องที่บังคับเลือก "ชื่อสำหรับระบุตัวตนใน ClickUp" ตอน join
  *  (Wheel/TQM1/TQM2/admin ใช้ฟอร์มเดิม — ไม่ต้องเลือก) */

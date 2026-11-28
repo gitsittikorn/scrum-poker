@@ -1,7 +1,8 @@
 import { destroySuperAdminPanel, initSuperAdminPanel } from "./admin";
 import { destroyChat, initChat, sendSystemMessage, syncChatInputState } from "./chat";
 import { AUTO_UNLOCK_SECONDS, FEATURES } from "./config";
-import { APP_VERSION, REAL_NAME_ROOMS, SUPER_ADMIN_NAME } from "./constants";
+import { APP_VERSION, SUPER_ADMIN_NAME } from "./constants";
+import { isRealNameRoom } from "./customRooms";
 import { noNeedTaskCheckbox, realnameSelect, roleSelect, roomCodeDisplay, roomSelect, userBadge } from "./dom";
 import {
   db,
@@ -112,8 +113,9 @@ async function doJoinRoom(): Promise<void> {
     return;
   }
 
-  // ห้อง poker squad (REAL_NAME_ROOMS) บังคับเลือกชื่อจริงจาก member list ก่อนเข้า
-  // (Wheel/TQM1/TQM2/admin ใช้ฟอร์มเดิม — เลือกไว้ก็เก็บให้ แต่ไม่บังคับ)
+  // ห้องบังคับเลือกชื่อจริง (poker เดิม + ห้อง custom ที่ super admin ติ๊ก requireMember)
+  // บังคับเลือกชื่อจริงจาก member list ก่อนเข้า
+  // (Wheel/TQM1/TQM2/admin/ห้อง custom แบบไม่บังคับ ใช้ฟอร์มเดิม — เลือกไว้ก็เก็บให้ แต่ไม่บังคับ)
   // ⚠️ dropdown เก็บ memberId (push key) — realName ถอดจาก member entry
   //    (id เป็นตัวตนถาวร: ลบแล้วเพิ่มชื่อเดิม = id ใหม่ ไม่สืบทอด permission)
   const selectedValue = realnameSelect.value.trim() || null;
@@ -129,7 +131,7 @@ async function doJoinRoom(): Promise<void> {
   const member = memberId ? getMemberById(memberId) : null;
   const realName: string | null = member?.name ?? null;
 
-  if (REAL_NAME_ROOMS.includes(roomCode) && roleSelect.value !== "admin") {
+  if (isRealNameRoom(roomCode) && roleSelect.value !== "admin") {
     if (!realName) {
       showToast("เลือกชื่อที่แสดงใน comment ClickUp ก่อนเข้าห้องนี้");
       realnameSelect.focus();

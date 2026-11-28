@@ -72,10 +72,17 @@ import { handleResolveClickUp, handleClearClickUpTask, handleSaveToClickUp, hand
 import { initInfoTips } from "./infoTips";
 import { state } from "./state";
 import { FEATURES } from "./config";
-import { SUPER_ADMIN_NAME, DEFAULT_POKER_CARDS, REAL_NAME_ROOMS } from "./constants";
+import { SUPER_ADMIN_NAME, DEFAULT_POKER_CARDS } from "./constants";
 import { initQaTool, initQaStandalone, isQaStandaloneUrl } from "./qaTool";
 import { initCouponUat, initCouponStandalone, isCouponStandaloneUrl } from "./couponUat";
 import { initMembersListener, onMembersChanged, getAllMembers, getMemberIdByName } from "./members";
+import {
+  initCustomRoomsListener,
+  onCustomRoomsChanged,
+  getCustomRooms,
+  isRealNameRoom,
+  syncRoomSelect,
+} from "./customRooms";
 import { can } from "./permissions/session";
 import type { MemberRole } from "./types";
 
@@ -90,7 +97,9 @@ const ROOM_BANNERS: Record<string, string> = {
  *  TQM1/TQM2/Wheel/admin ไม่เห็นช่องนี้เลย (ลิสต์ชื่อกรองตาม role ที่เลือก)
  *  เรียกตอนเปลี่ยนห้อง/เปลี่ยน role และตอน member list อัปเดตจาก Firebase */
 function refreshRealNameOptions(): void {
-  if (!REAL_NAME_ROOMS.includes(roomSelect.value) || roleSelect.value === "admin") {
+  // ห้องบังคับเลือกชื่อจริง = ห้อง poker เดิม (REAL_NAME_ROOMS) + ห้อง custom ที่ติ๊ก
+  // requireMember (super admin เพิ่มเองได้ผ่านหน้าเว็บ)
+  if (!isRealNameRoom(roomSelect.value) || roleSelect.value === "admin") {
     realnameGroup.style.display = "none";
     return;
   }
@@ -141,6 +150,13 @@ function init(): void {
   // Member list (ชื่อจริง) — ฟังจาก Firebase แล้วเติม dropdown หน้าแรกตาม role
   initMembersListener();
   onMembersChanged(refreshRealNameOptions);
+  // Custom rooms (ห้องที่ super admin เพิ่มเอง) — เติมใน dropdown หน้าแรกแบบ real-time
+  initCustomRoomsListener();
+  onCustomRoomsChanged(() => {
+    syncRoomSelect(roomSelect, getCustomRooms());
+    refreshRealNameOptions(); // ห้องใหม่อาจเป็นแบบบังคับเลือกชื่อ
+  });
+  syncRoomSelect(roomSelect, getCustomRooms()); // cache ทันทีตอนโหลด (ก่อน snapshot มา)
   // Show admin room/role options if saved username is super admin
   if (usernameInput.value.trim() === SUPER_ADMIN_NAME) {
     adminRoomOption.style.display = "";

@@ -210,6 +210,27 @@
         <div id="member-pane-audit" class="hidden"></div>
       </div>
 
+      <!-- Super admin tab ห้อง — เพิ่ม/ลบห้องแบบกำหนดเอง (ใช้ได้ทันที ไม่ต้อง deploy) -->
+      <div id="room-manage-page" class="member-manage-page hidden">
+        <div class="super-admin-header">
+          <span class="super-admin-title">🏢 จัดการห้อง</span>
+          <span class="super-admin-subtitle">เพิ่มห้องใหม่ใช้ได้ทันที — โผล่ใน dropdown หน้าแรก + ตั้ง feature/สิทธิ์รายห้องได้เหมือนห้องเดิม</span>
+        </div>
+        <div class="member-col" style="max-width:560px">
+          <div class="member-col-header">เพิ่มห้องใหม่</div>
+          <div class="room-add-form">
+            <input type="text" id="room-code-input" maxlength="20" autocomplete="off" placeholder="รหัสห้อง (อักษร/ตัวเลข _ - เช่น Sprint2)" title="ใช้เป็น URL ?room=... และรหัสในระบบ — แก้ทีหลังไม่ได้">
+            <input type="text" id="room-label-input" maxlength="30" autocomplete="off" placeholder="ชื่อแสดง (เช่น 🚀 Sprint 2)">
+            <label class="room-require-label" title="เหมือนห้อง poker squad — บังคับเลือกชื่อสมาชิกตอน join จึงใช้ระบบสิทธิ์/ClickUp ได้เต็มรูปแบบ">
+              <input type="checkbox" id="room-require-member"> บังคับเลือกชื่อสมาชิก
+            </label>
+            <button type="button" id="room-add-btn" class="btn btn-primary">+ เพิ่มห้อง</button>
+          </div>
+          <small class="form-hint">ถ้าไม่ติ๊ก "บังคับเลือกชื่อสมาชิก" ห้องจะใช้ฟอร์มเดิมแบบ TQM (พิมพ์ชื่อเอง ไม่ผูกสิทธิ์รายคน)</small>
+        </div>
+        <div id="room-list" style="margin-top:14px"></div>
+      </div>
+
       <div id="qa-tool-page" class="qa-tool-page hidden">
         <div class="qa-tool-header">
           <span class="super-admin-title">🧪 Encrypt Order Tracking</span>

@@ -15,6 +15,7 @@
  */
 import { showToast, showConfirmModal } from "../ui";
 import { getAllMembers } from "../members";
+import { getCustomRooms } from "../customRooms";
 import { ROOM_OPTIONS } from "../constants";
 import { state } from "../state";
 import { db, get, query, ref, limitToLast } from "../firebase";
@@ -318,7 +319,12 @@ export function openMemberPermissionModal(memberId: string, member: Member): voi
   const roomSelect = document.createElement("select");
   roomSelect.className = "super-admin-input perm-access-select";
   roomSelect.setAttribute("aria-label", "เลือกห้อง");
-  for (const r of ROOM_OPTIONS) addOption(roomSelect, r.label, r.code);
+  // ห้องเดิม + ห้อง custom ที่ super admin เพิ่มเอง (ตั้งสิทธิ์รายห้องได้เหมือนกันหมด)
+  const selectableRooms: { code: string; label: string }[] = [
+    ...ROOM_OPTIONS,
+    ...getCustomRooms().map((r) => ({ code: r.code, label: r.label })),
+  ];
+  for (const r of selectableRooms) addOption(roomSelect, r.label, r.code);
   roomSelect.addEventListener("change", () => {
     selectedRoom = roomSelect.value;
     renderAll();

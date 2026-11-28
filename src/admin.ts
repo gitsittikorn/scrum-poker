@@ -18,6 +18,13 @@ import { restoreQaToolHome } from "./qaTool";
 import { restoreCouponUatHome } from "./couponUat";
 import { MEMBER_ROLES, ROOM_OPTIONS } from "./constants";
 import { onMembersChanged, getAllMembers, addMember, updateMemberName, deleteMember } from "./members";
+import {
+  getCustomRooms,
+  addCustomRoom,
+  deleteCustomRoom,
+  onCustomRoomsChanged,
+  type CustomRoom,
+} from "./customRooms";
 import { state } from "./state";
 import { openMemberPermissionModal, renderRoleTemplatesPane, renderAuditLogsPane, openDeputyMigrationModal } from "./permissions/adminUi";
 import { deleteMemberProfile, subscribeAllMemberProfiles } from "./permissions/store";
@@ -62,10 +69,13 @@ const QA_TOOL_TAB = "__qa-tool__";
 const COUPON_UAT_TAB = "__coupon-uat__";
 /** Sentinel room code for the Member tab (จัดการรายชื่อสมาชิกถาวร) */
 const MEMBER_TAB = "__member__";
+/** Sentinel room code for the Room Manager tab (จัดการห้องแบบกำหนดเอง) */
+const ROOMS_TAB = "__rooms__";
 /** true เมื่อ tab Member กำลังแสดงอยู่ — กัน re-render ตอนอยู่ tab อื่น */
 let memberTabActive = false;
 let unsubscribeMembers: (() => void) | null = null;
 let unsubscribeProfiles: (() => void) | null = null;
+let unsubscribeCustomRooms: (() => void) | null = null;
 let permissionsListenerRef: ReturnType<typeof ref> | null = null;
 let featuresListenerRef: ReturnType<typeof ref> | null = null;
 let autoUnlockListenerRef: ReturnType<typeof ref> | null = null;
@@ -97,6 +107,13 @@ export function initSuperAdminPanel(): void {
   renderRoomTabs();
   restoreQaToolHome(); // QA tool page back in its home spot (in case of standalone mode)
   restoreCouponUatHome(); // Coupon UAT page back in its home spot likewise
+  // Custom rooms เปลี่ยน (เพิ่ม/ลบจากเครื่องไหนก็ได้) → tabs + list re-render แบบ real-time
+  if (!unsubscribeCustomRooms) {
+    unsubscribeCustomRooms = onCustomRoomsChanged(() => {
+      renderRoomTabs();
+      if (roomsTabActive) renderRoomManagerList();
+    });
+  }
   // Default to first room
   if (MANAGED_ROOMS.length > 0) {
     selectRoom(MANAGED_ROOMS[0].code);
@@ -113,11 +130,13 @@ export function destroySuperAdminPanel(): void {
   couponUatPage.classList.add("hidden");
   couponUatPage.classList.remove("qa-wide");
   memberManagePage.classList.add("hidden");
+  document.getElementById("room-manage-page")?.classList.add("hidden");
   superAdminRoomTabs.innerHTML = "";
   superAdminToggles.innerHTML = "";
   selectedRoom = null;
   memberTabActive = false;
   memberSubTab = "members";
+  roomsTabActive = false;
   if (unsubscribeMembers) {
     unsubscribeMembers();
     unsubscribeMembers = null;
@@ -125,6 +144,10 @@ export function destroySuperAdminPanel(): void {
   if (unsubscribeProfiles) {
     unsubscribeProfiles();
     unsubscribeProfiles = null;
+  }
+  if (unsubscribeCustomRooms) {
+    unsubscribeCustomRooms();
+    unsubscribeCustomRooms = null;
   }
   if (permissionsListenerRef) {
     off(permissionsListenerRef);
@@ -140,10 +163,11 @@ export function destroySuperAdminPanel(): void {
   }
 }
 
-/** Render room tab buttons */
+/** Render room tab buttons — ห้องเดิม + ห้อง custom (super admin เพิ่มเอง) */
 function renderRoomTabs(): void {
+  const active = selectedRoom;
   superAdminRoomTabs.innerHTML = "";
-  for (const room of MANAGED_ROOMS) {
+  for (const room of allManagedRooms()) {
     const btn = document.createElement("button");
     btn.className = "super-admin-room-tab";
     btn.textContent = room.label;
@@ -151,6 +175,13 @@ function renderRoomTabs(): void {
     btn.addEventListener("click", () => selectRoom(room.code));
     superAdminRoomTabs.appendChild(btn);
   }
+  // Room Manager tab — เพิ่ม/ลบห้องแบบกำหนดเอง
+  const roomsBtn = document.createElement("button");
+  roomsBtn.className = "super-admin-room-tab";
+  roomsBtn.textContent = "🏢 ห้อง";
+  roomsBtn.dataset.room = ROOMS_TAB;
+  roomsBtn.addEventListener("click", () => selectRoomsTab());
+  superAdminRoomTabs.appendChild(roomsBtn);
   // Member tab — รายชื่อสมาชิกถาวร (ClickUp + Wheel)
   const memberBtn = document.createElement("button");
   memberBtn.className = "super-admin-room-tab";
@@ -172,6 +203,148 @@ function renderRoomTabs(): void {
   couponBtn.dataset.room = COUPON_UAT_TAB;
   couponBtn.addEventListener("click", () => selectCouponUat());
   superAdminRoomTabs.appendChild(couponBtn);
+  // rebuild แล้วคืน active ของ tab เดิม (re-render เกิดได้ตอน custom rooms เปลี่ยน)
+  superAdminRoomTabs.querySelectorAll(".super-admin-room-tab").forEach((btn) => {
+    const el = btn as HTMLButtonElement;
+    if (el.dataset.room === active) el.classList.add("active");
+  });
+}
+
+/** ห้องทั้งหมดที่ super admin คุมได้ — เดิม (ROOM_OPTIONS) + custom (real-time) */
+function allManagedRooms(): { code: string; label: string }[] {
+  return [
+    ...MANAGED_ROOMS,
+    ...getCustomRooms().map((r) => ({ code: r.code, label: r.label })),
+  ];
+}
+
+// ── Room Manager (เพิ่ม/ลบห้องแบบกำหนดเอง) ─────────────────────────────
+
+let roomsTabActive = false;
+let roomFormBound = false;
+
+/** Show the Room Manager tab — เพิ่ม/ลบห้อง custom + ดูห้องทั้งหมด */
+function selectRoomsTab(): void {
+  selectedRoom = null;
+  detachRoomListeners();
+  superAdminRoomTabs.querySelectorAll(".super-admin-room-tab").forEach((btn) => {
+    const el = btn as HTMLButtonElement;
+    el.classList.toggle("active", el.dataset.room === ROOMS_TAB);
+  });
+  superAdminPermissions.classList.add("hidden");
+  qaToolPage.classList.add("hidden");
+  couponUatPage.classList.add("hidden");
+  memberManagePage.classList.add("hidden");
+  const page = document.getElementById("room-manage-page");
+  page?.classList.remove("hidden");
+  memberTabActive = false;
+  roomsTabActive = true;
+  bindRoomForm();
+  renderRoomManagerList();
+}
+
+/** ฟอร์มเพิ่มห้อง — bind ครั้งเดียว (input อยู่ใน index.html) */
+function bindRoomForm(): void {
+  if (roomFormBound) return;
+  const codeInput = document.getElementById("room-code-input") as HTMLInputElement | null;
+  const labelInput = document.getElementById("room-label-input") as HTMLInputElement | null;
+  const requireBox = document.getElementById("room-require-member") as HTMLInputElement | null;
+  const addBtn = document.getElementById("room-add-btn") as HTMLButtonElement | null;
+  if (!codeInput || !labelInput || !requireBox || !addBtn) return;
+  const doAdd = () => {
+    void addCustomRoom(codeInput.value, labelInput.value, requireBox.checked).then((ok) => {
+      if (ok) {
+        codeInput.value = "";
+        labelInput.value = "";
+        codeInput.focus();
+      }
+    });
+  };
+  addBtn.addEventListener("click", doAdd);
+  codeInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") doAdd();
+  });
+  roomFormBound = true;
+}
+
+/** รายการห้อง: ห้องเดิม (ลบไม่ได้) + ห้อง custom (ลบได้) */
+function renderRoomManagerList(): void {
+  const list = document.getElementById("room-list");
+  if (!list) return;
+  list.textContent = "";
+
+  const headDefault = document.createElement("div");
+  headDefault.className = "member-col-header";
+  headDefault.textContent = "ห้องเดิมของระบบ";
+  list.appendChild(headDefault);
+  for (const { code, label } of ROOM_OPTIONS) {
+    list.appendChild(buildRoomRow(code, label, false));
+  }
+
+  const headCustom = document.createElement("div");
+  headCustom.className = "member-col-header";
+  headCustom.style.marginTop = "10px";
+  headCustom.textContent = `ห้องที่เพิ่มเอง (${getCustomRooms().length})`;
+  list.appendChild(headCustom);
+  const customs = getCustomRooms();
+  if (customs.length === 0) {
+    const empty = document.createElement("small");
+    empty.className = "form-hint";
+    empty.textContent = "ยังไม่มี — เพิ่มได้จากฟอร์มด้านบน ใช้ได้ทันทีไม่ต้อง deploy";
+    list.appendChild(empty);
+  }
+  for (const r of customs) {
+    list.appendChild(buildRoomRow(r.code, r.label, true, r.requireMember));
+  }
+}
+
+function buildRoomRow(code: string, label: string, custom: boolean, requireMember = false): HTMLElement {
+  const row = document.createElement("div");
+  row.className = "member-row room-manage-row";
+  row.dataset.code = code;
+
+  const nameWrap = document.createElement("span");
+  nameWrap.className = "member-row-name-wrap";
+  const name = document.createElement("span");
+  name.className = "member-row-name";
+  name.textContent = label;
+  nameWrap.appendChild(name);
+  const codeEl = document.createElement("span");
+  codeEl.className = "member-perm-chip";
+  codeEl.textContent = code;
+  codeEl.title = `รหัสห้อง (URL: ?room=${code})`;
+  nameWrap.appendChild(codeEl);
+  if (requireMember) {
+    const rm = document.createElement("span");
+    rm.className = "member-perm-chip overrides";
+    rm.textContent = "👤 บังคับเลือกชื่อ";
+    rm.title = "ห้องนี้บังคับเลือกชื่อสมาชิกตอน join (เหมือนห้อง poker squad) — ใช้ระบบสิทธิ์เต็มรูปแบบ";
+    nameWrap.appendChild(rm);
+  }
+  if (!custom) {
+    const def = document.createElement("span");
+    def.className = "member-perm-chip";
+    def.textContent = "default";
+    def.title = "ห้องเดิมของระบบ — ลบไม่ได้";
+    nameWrap.appendChild(def);
+  }
+
+  const btns = document.createElement("span");
+  btns.className = "member-row-btns";
+  if (custom) {
+    const delBtn = document.createElement("button");
+    delBtn.className = "member-row-btn delete";
+    delBtn.textContent = "✕";
+    delBtn.title = "ลบห้องออกจากลิสต์";
+    delBtn.addEventListener("click", () => {
+      void deleteCustomRoom(code);
+    });
+    btns.appendChild(delBtn);
+  }
+
+  row.appendChild(nameWrap);
+  row.appendChild(btns);
+  return row;
 }
 
 /** Show the Coupon UAT page — hides room permissions and detaches room listeners */
@@ -186,6 +359,8 @@ function selectCouponUat(): void {
   qaToolPage.classList.add("hidden");
   couponUatPage.classList.remove("hidden");
   memberManagePage.classList.add("hidden");
+  document.getElementById("room-manage-page")?.classList.add("hidden");
+  roomsTabActive = false;
   memberTabActive = false;
   // Widen panel + page for the coupon tables
   superAdminPanel.classList.add("qa-wide");
@@ -204,6 +379,8 @@ function selectQaTool(): void {
   qaToolPage.classList.remove("hidden");
   couponUatPage.classList.add("hidden");
   memberManagePage.classList.add("hidden");
+  document.getElementById("room-manage-page")?.classList.add("hidden");
+  roomsTabActive = false;
   memberTabActive = false;
   // Widen panel + tool page for the long tool rows
   superAdminPanel.classList.add("qa-wide");
@@ -537,6 +714,8 @@ function selectRoom(roomCode: string): void {
   couponUatPage.classList.add("hidden");
   couponUatPage.classList.remove("qa-wide");
   memberManagePage.classList.add("hidden");
+  document.getElementById("room-manage-page")?.classList.add("hidden");
+  roomsTabActive = false;
   memberTabActive = false;
   superAdminPanel.classList.remove("qa-wide");
   qaToolPage.classList.remove("qa-wide");

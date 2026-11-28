@@ -27,6 +27,7 @@
 | `src/chat.ts` | Chat init/destroy, messages, typing indicator, emoji picker, reply |
 | `src/reactions.ts` | Live floating reactions, message reactions, quick reaction popups |
 | `src/members.ts` | Member registry (`members/` node): listener + cache (hydrate จาก localStorage ทันทีตอนโหลด + retry/watchdog ถ้า listener ค้าง), CRUD, name lookup per role, `getMemberById`/`getMemberIdByName` (permission อ้างอิง member ID) |
+| `src/customRooms.ts` | ห้องแบบกำหนดเอง (`settings/customRooms` — super admin เพิ่ม/ลบผ่านหน้าเว็บ ไม่ต้อง deploy): listener + cache แบบเดียวกับ members, `syncRoomSelect` เติม dropdown หน้าแรก, `isRealNameRoom` (ห้องเดิม + custom ที่ติ๊กบังคับเลือกชื่อ), validation รหัสห้อง |
 | `src/permissions/` | 🛡️ Member Permission Management: `types.ts` (type ทั้งหมด) · `registry.ts` (38 permission keys + audited defaults — single source of truth) · `resolver.ts` (pure resolver 6 ระดับ) · `store.ts` (Firebase adapter + transaction save + audit) · `session.ts` (`can()` API + real-time + legacy deputy cutover) · `adminUi.ts` (modal/matrix/audit/migration UI) · `migration.ts` (deputy migration dry-run/idempotent/cutover) |
 | `src/couponCalc.ts` | คูปองส่วนลด TA — engine คำนวณ + validation 17 ข้อ (pure module พอร์ตสูตร Excel coupon-uat/references, ไม่แตะ DOM/Firebase) |
 | `src/couponTestdata.ts` | Test Cases 24 เคส + expected values จากไฟล์ Excel "UAT คูปองส่วนลด TA(BOTH).xlsx" |
@@ -86,6 +87,8 @@ rooms/{roomId}/
 
 members/{pushId}/ — name, role ("po"|"dev"|"qa"|"ux")  ← ถาวร อยู่นอก rooms/ (รอด clear-all)
 
+settings/customRooms/{code} — label, requireMember  ← ห้องที่ super admin เพิ่มเอง (ถาวรเหมือน members)
+
 admin/  ← สิทธิ์ทั้งหมดอยู่นอก rooms/ = รอดการล้างห้อง/clear-all/scheduled cleanup
   rolePermissions/{po|dev|qa|ux}/{permissionKey} — sparse template override (default = audited ใน registry.ts) + _updatedAt/_updatedBy (concurrency guard — reader ต้องกรอง key _*)
   memberPermissions/{memberId}/ — accessRole ("po"|"dev"|"qa"|"ux"|"actual", ไม่มี=ตาม actual) + global/{key} (explicit override) + rooms/{roomId}/accessRole + overrides/{key} + updatedAt/updatedBy/schemaVersion
@@ -94,7 +97,7 @@ admin/  ← สิทธิ์ทั้งหมดอยู่นอก rooms/ 
 ```
 
 ## Features
-- **Rooms**: 6 squad rooms (Kitsune, Phoenix, Raiju, UX/UI, Cold, ColdJiab)
+- **Rooms**: 6 squad rooms (Kitsune, Phoenix, Raiju, UX/UI, Cold, ColdJiab) + **ห้องแบบกำหนดเอง** — super admin เพิ่ม/ลบเองผ่าน panel (tab 🏢 ห้อง): โผล่ใน dropdown หน้าแรก/tab admin/Room Selector ของสิทธิ์แบบ real-time · ติ๊ก "บังคับเลือกชื่อสมาชิก" = เหมือนห้อง poker (ใช้ระบบสิทธิ์+ClickUp เต็มรูปแบบ) · เก็บที่ `settings/customRooms` รอดการล้างห้อง
 - **Real Name (ClickUp identity)**: ฟอร์มหน้าแรก = ชื่อในวงการ + Role + ชื่อสำหรับระบุตัวตนใน ClickUp (dropdown กรองตาม role จาก member list — บังคับเฉพาะ Kitsune/Phoenix/Raiju/UXUI/Cold/ColdJiab; Wheel/TQM1/TQM2/admin ใช้ฟอร์มเดิม) → ClickUp attendees ใช้ `realName ?? name`, ห้อง poker/wheel ในห้อง poker แสดงชื่อเล่น, ห้อง Wheel แสดงชื่อจริงจาก member list
 - **Member list (super admin tab Member)**: 5 คอลัมน์ PO/Dev/QA/UX/UI/Monkey King เพิ่ม/ลบ/แก้ไข เรียง a-z — เก็บถาวรที่ `members/` ไม่โดนลบตอนเคลียร์ข้อมูลทั้งหมด; `mk` (Monkey King) เป็น bucket ทีมสำหรับห้อง Wheel เท่านั้น ไม่ใช่ role จริง (คนหนึ่งมี entry ซ้อน 2 คอลัมน์; All ใน wheel dedupe ชื่อ); แก้/ลบระหว่างเซสชัน คนในห้องใช้ชื่อ snapshot จนจบเซสชัน; ห้อง Wheel ดึง entries จากตรงนี้แยกตาม role (dropdown All/PO/Dev/QA/UX/UI/Monkey King) และ**ไม่แสดง section ดึง task ClickUp**
 - **Roles**: PO (admin), Dev, QA, UX/UI — PO can reveal/reset/delete

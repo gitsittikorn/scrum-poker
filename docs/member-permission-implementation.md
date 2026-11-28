@@ -173,6 +173,8 @@ rooms/{roomId}/users/{uid}/memberId               # เพิ่ม field (addit
 
 ## 10. ROUND 2 สิ่งที่ทำเพิ่ม (สรุปการเชื่อม)
 
+- **ห้องแบบกำหนดเอง (เพิ่มภายหลัง 2026-11-28 v2)**: `src/customRooms.ts` + tab "🏢 ห้อง" ใน super admin panel — เพิ่ม/ลบห้องผ่านหน้าเว็บได้ทันที (เก็บ `settings/customRooms/{code}` รอดการล้างห้อง) · โผล่ใน dropdown หน้าแรก (real-time ผ่าน listener + localStorage cache) + tab ตั้ง feature ของ admin + Room Selector ของสิทธิ์ · flag `requireMember` = บังคับเลือกชื่อสมาชิกเหมือนห้อง poker (ใช้ระบบสิทธิ์เต็มรูปแบบ) — validation รหัส (อักษร/ตัวเลข/_/- ยาว 2-20, ห้ามชนเดิม/reserved) · E2E S30 ครอบ end-to-end
+
 - **Action wiring ครบทุก key 38 ตัว** — ทุก handler + UI render เรียก `can(key)` (ดูตาราง §12 ว่าจุดไหนใช้ key ไหน) · การโหวตเพิ่ม permission check ใน `voteBlocked` + disable การ์ดแยก fixed/custom
 - **Real-time**: `room.ts` ต่อ `onPermissionsChanged` → `rerenderFromLastRoomData()` + `applyFeatureFlags()` + `syncChatInputState()` — grant/revoke กลางห้องเห็นทันที (มี test ยืนยัน)
 - **Settings granular**: ปุ่ม Save โชว์เมื่อมีสิทธิ์ settings อย่างน้อย 1 อย่าง · toggle แต่ละ feature disable ตาม settings_toggle_* (ซ้อนกับ super-admin lock เดิม) · saveSettings เขียนเฉพาะ feature ที่มีสิทธิ์

@@ -23,8 +23,9 @@
 //   S16 แก้ permission แล้ว Cancel → DB ไม่เปลี่ยน
 //   S24/S25 Dark/Light + Mobile smoke (modal เปิด/สกรอลล์ได้)
 //   S27 Access PO ไม่พาไป super admin panel (join admin room ไม่ได้)
+//   S30 ห้องแบบกำหนดเอง: super admin เพิ่มห้องเอง → join ได้ + สิทธิ์รายห้องใช้ได้
 //
-// Cleanup ตัวเอง: ลบ member/profile/template ที่สร้าง + ล้างห้อง + restore
+// Cleanup ตัวเอง: ลบ member/profile/template ที่สร้าง + ล้างห้อง + restore + ลบห้อง custom
 import { chromium } from "playwright";
 
 const BASE = process.env.E2E_BASE_URL || "http://localhost:5173";
@@ -36,6 +37,8 @@ const uniq = `${Date.now().toString(36).slice(-5)}`;
 const M_DEV = `E2EPerm Dev ${uniq}`; // dev ที่จะได้ access PO
 const M_PLAIN = `E2EPerm Plain ${uniq}`; // dev ธรรมดา
 const M_QA = `E2EPerm QA ${uniq}`;
+const CUSTOM_CODE = `E2ERoom${uniq}`; // ห้อง custom (S30) — รหัส ≤ 20 ตาม pattern
+const CUSTOM_LABEL = `🧪 E2E ${uniq}`;
 
 let failures = 0;
 const fail = (msg) => { console.log("FAIL:", msg); failures++; };
@@ -55,6 +58,13 @@ async function joinAs(browser, { name, role, room, realName, mobile = false }) {
   await page.waitForSelector("#landing-page.active", { timeout: 15000 });
   await page.fill("#username-input", name);
   await page.selectOption("#role-select", role);
+  // รอ option ของห้องโผล่ก่อนเลือก — ห้อง custom มาจาก Firebase (cache/listener)
+  // อาจช้ากว่าหน้าโหลดเล็กน้อย
+  await page.waitForFunction(
+    (code) => [...document.querySelectorAll("#room-select option")].some((o) => o.value === code),
+    room,
+    { timeout: 15000 },
+  );
   await page.selectOption("#room-select", room);
   const groupVisible = await page.isVisible("#realname-group");
   if (groupVisible) {
@@ -164,6 +174,9 @@ async function waitBtn(page, selector, visible, timeout = 20000) {
         const modal = await admin.page.$("#permission-modal");
         if (modal) await closePermModal(admin);
         await dismissConfirmIfAny(admin.page);
+        // ⚠️ กลับมา tab Member ระดับบนก่อน — ถ้าหน้าค้างอยู่ tab อื่น (เช่น 🏢 ห้อง)
+        // sub-tab ของ Member จะถูกซ่อน คลิกไม่ได้ แล้ว cleanup จะข้ามทุกอย่างแบบเงียบ
+        await admin.page.click('.super-admin-room-tab[data-room="__member__"]').catch(() => {});
         await admin.page.click('.member-sub-tab[data-subtab="templates"]').catch(() => {});
         const restore = admin.page.locator(".perm-templates-footer .btn-perm-reset");
         if (await restore.isVisible({ timeout: 4000 }).catch(() => false)) {
@@ -182,6 +195,14 @@ async function waitBtn(page, selector, visible, timeout = 20000) {
             await row.locator(".member-row-btn.delete").click();
             await admin.page.waitForTimeout(800); // ให้ deleteMemberProfile ทำงาน
           }
+        }
+        // ลบห้อง custom ที่สร้าง (S30) ออกจากลิสต์ — ข้อมูล rooms/{code} เหลือให้
+        // scheduled cleanup เก็บตามปกติ (เหมือนห้องทั่วไปที่คนเคย join)
+        await admin.page.click('.super-admin-room-tab[data-room="__rooms__"]').catch(() => {});
+        const customRow = admin.page.locator(`.room-manage-row[data-code="${CUSTOM_CODE}"]`);
+        if (await customRow.isVisible({ timeout: 3000 }).catch(() => false)) {
+          await customRow.locator(".member-row-btn.delete").click();
+          await admin.page.waitForTimeout(600);
         }
         await admin.context.close().catch(() => {});
       }
@@ -387,6 +408,53 @@ async function waitBtn(page, selector, visible, timeout = 20000) {
     else fail(`S12: accessRole หายไป (ได้ "${accessVal}")`);
     await closePermModal(admin);
     await poCtx.context.close();
+
+    step("S30 ห้องแบบกำหนดเอง: super admin เพิ่มห้อง → join ได้ + สิทธิ์รายห้องใช้ได้");
+    // 1) เพิ่มห้อง custom แบบบังคับเลือกชื่อสมาชิก ผ่าน tab 🏢 ห้อง
+    await admin.page.click('.super-admin-room-tab[data-room="__rooms__"]');
+    await admin.page.fill("#room-code-input", CUSTOM_CODE);
+    await admin.page.fill("#room-label-input", CUSTOM_LABEL);
+    await admin.page.check("#room-require-member");
+    await admin.page.click("#room-add-btn");
+    await admin.page
+      .locator(`.room-manage-row[data-code="${CUSTOM_CODE}"]`)
+      .waitFor({ timeout: 15000 });
+    ok("super admin เพิ่มห้องใหม่ผ่านหน้าเว็บได้ (โผล่ในลิสต์ทันที)");
+    // 2) grant M_QA: Global Access Role = PO + override deny voting_reveal เฉพาะห้อง custom
+    await admin.page.click('.super-admin-room-tab[data-room="__member__"]');
+    await openPermModal(admin, M_QA);
+    await setGlobalAccessRole(admin, "po");
+    await admin.page.locator(".perm-scope-tab", { hasText: "เฉพาะห้อง" }).click();
+    const roomSel = admin.page
+      .locator('.perm-pane:not(.hidden) .perm-access-row select')
+      .first();
+    // รอ option ห้อง custom ใน Room Selector (มาจาก getCustomRooms)
+    await admin.page.waitForFunction(
+      (code) => {
+        const sel = document.querySelector('.perm-pane:not(.hidden) .perm-access-row select');
+        return !!sel && [...sel.options].some((o) => o.value === code);
+      },
+      CUSTOM_CODE,
+      { timeout: 15000 },
+    );
+    await roomSel.selectOption(CUSTOM_CODE);
+    const revealRow = admin.page
+      .locator(".perm-pane:not(.hidden) .perm-row", { hasText: "Reveal ผลโหวต" })
+      .first();
+    await revealRow.locator(".perm-state-select").selectOption("deny");
+    await savePermModal(admin);
+    await closePermModal(admin);
+    // 3) สมาชิก join ห้อง custom — ต้องเจอช่องเลือกชื่อจริง (requireMember) + join ได้
+    const cust = await joinAs(browser, {
+      name: "Custom QA",
+      role: "qa",
+      room: CUSTOM_CODE,
+      realName: M_QA,
+    });
+    // 4) Room override deny ชนะ Global Access PO → ไม่เห็นปุ่ม Reveal ในห้องนี้
+    await waitBtn(cust.page, "#btn-reveal", false, 15000);
+    ok("ห้อง custom: บังคับเลือกชื่อ + join ได้ + room override deny ชนะ access PO");
+    await cust.context.close();
 
     step("S27 Access Role = PO ไม่พาไป super admin panel");
     // M_DEV มี access po อยู่ — join ห้อง admin ต้องโดนปฏิเสธ (ชื่อ+role ไม่ตรง)
