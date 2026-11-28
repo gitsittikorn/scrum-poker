@@ -10,9 +10,8 @@ import {
   qaToolPage,
   couponUatPage,
   memberManagePage,
-  memberColumns,
 } from "./dom";
-import { showToast } from "./ui";
+import { showToast, loadSuperAdminSettingsData } from "./ui";
 import { AUTO_UNLOCK_SECONDS } from "./config";
 import { restoreQaToolHome } from "./qaTool";
 import { restoreCouponUatHome } from "./couponUat";
@@ -21,8 +20,12 @@ import { onMembersChanged, getAllMembers, addMember, updateMemberName, deleteMem
 import {
   getCustomRooms,
   addCustomRoom,
+  updateCustomRoom,
   deleteCustomRoom,
+  setRoomLock,
+  isRoomLocked,
   onCustomRoomsChanged,
+  onRoomLocksChanged,
   type CustomRoom,
 } from "./customRooms";
 import { state } from "./state";
@@ -63,6 +66,8 @@ const FEATURE_ICONS: Record<keyof FeaturePermissions, string> = {
 };
 
 let selectedRoom: string | null = null;
+/** data-room ของเมนู sidebar ที่ active อยู่ (restore ตอน re-render หลัง custom rooms เปลี่ยน) */
+let activeNav: string | null = null;
 /** Sentinel room code for the QA Tool tab (data conversion page, not a real room) */
 const QA_TOOL_TAB = "__qa-tool__";
 /** Sentinel room code for the Coupon UAT tab (คูปองส่วนลด TA, not a real room) */
@@ -76,6 +81,7 @@ let memberTabActive = false;
 let unsubscribeMembers: (() => void) | null = null;
 let unsubscribeProfiles: (() => void) | null = null;
 let unsubscribeCustomRooms: (() => void) | null = null;
+let unsubscribeRoomLocks: (() => void) | null = null;
 let permissionsListenerRef: ReturnType<typeof ref> | null = null;
 let featuresListenerRef: ReturnType<typeof ref> | null = null;
 let autoUnlockListenerRef: ReturnType<typeof ref> | null = null;
@@ -104,6 +110,12 @@ function scheduleRender(): void {
 /** Initialize the super admin panel — called when joining admin room */
 export function initSuperAdminPanel(): void {
   superAdminPanel.classList.remove("hidden");
+  // ⚙️ ตั้งค่าระบบย้ายมาอยู่ใน sidebar แล้ว — ซ่อนปุ่มเฟืองมุมขวาบน (เฉพาะห้อง admin)
+  document.getElementById("btn-settings")?.classList.add("hidden");
+  // โปรไฟล์บน sidebar — ชื่อของ super admin ที่ login อยู่
+  const nameEl = document.getElementById("admin-username");
+  if (nameEl) nameEl.textContent = state.currentUser?.name ?? "Super admin";
+  bindKebabGlobalClose();
   renderRoomTabs();
   restoreQaToolHome(); // QA tool page back in its home spot (in case of standalone mode)
   restoreCouponUatHome(); // Coupon UAT page back in its home spot likewise
@@ -111,6 +123,12 @@ export function initSuperAdminPanel(): void {
   if (!unsubscribeCustomRooms) {
     unsubscribeCustomRooms = onCustomRoomsChanged(() => {
       renderRoomTabs();
+      if (roomsTabActive) renderRoomManagerList();
+    });
+  }
+  // สถานะล็อคห้องเปลี่ยน → รีเฟรชตารางห้อง (chip 🔒)
+  if (!unsubscribeRoomLocks) {
+    unsubscribeRoomLocks = onRoomLocksChanged(() => {
       if (roomsTabActive) renderRoomManagerList();
     });
   }
@@ -123,6 +141,8 @@ export function initSuperAdminPanel(): void {
 /** Destroy super admin panel — called when leaving admin room */
 export function destroySuperAdminPanel(): void {
   superAdminPanel.classList.add("hidden");
+  document.getElementById("btn-settings")?.classList.remove("hidden");
+  document.getElementById("settings-manage-page")?.classList.add("hidden");
   superAdminPanel.classList.remove("qa-wide");
   superAdminPermissions.classList.add("hidden");
   qaToolPage.classList.add("hidden");
@@ -131,6 +151,7 @@ export function destroySuperAdminPanel(): void {
   couponUatPage.classList.remove("qa-wide");
   memberManagePage.classList.add("hidden");
   document.getElementById("room-manage-page")?.classList.add("hidden");
+  document.getElementById("settings-manage-page")?.classList.add("hidden");
   superAdminRoomTabs.innerHTML = "";
   superAdminToggles.innerHTML = "";
   selectedRoom = null;
@@ -149,6 +170,10 @@ export function destroySuperAdminPanel(): void {
     unsubscribeCustomRooms();
     unsubscribeCustomRooms = null;
   }
+  if (unsubscribeRoomLocks) {
+    unsubscribeRoomLocks();
+    unsubscribeRoomLocks = null;
+  }
   if (permissionsListenerRef) {
     off(permissionsListenerRef);
     permissionsListenerRef = null;
@@ -163,47 +188,51 @@ export function destroySuperAdminPanel(): void {
   }
 }
 
-/** Render room tab buttons — ห้องเดิม + ห้อง custom (super admin เพิ่มเอง) */
+/** หัวข้อกลุ่มเมนูใน sidebar ("จัดการ" / "ฟีเจอร์ห้อง" / "เครื่องมือ") */
+function navSection(label: string): HTMLElement {
+  const el = document.createElement("div");
+  el.className = "admin-nav-section";
+  el.textContent = label;
+  return el;
+}
+
+/** รายการเมนู sidebar — คง class .super-admin-room-tab + data-room เดิมไว้ (E2E/selector เดิม) */
+function navItem(roomCode: string, icon: string, label: string, onClick: () => void): HTMLButtonElement {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "super-admin-room-tab admin-nav-item";
+  btn.dataset.room = roomCode;
+  const ico = document.createElement("span");
+  ico.className = "admin-nav-ico";
+  ico.textContent = icon;
+  const txt = document.createElement("span");
+  txt.className = "admin-nav-label";
+  txt.textContent = label;
+  btn.append(ico, txt);
+  btn.addEventListener("click", onClick);
+  return btn;
+}
+
+/** Render เมนู sidebar — แบ่ง section: จัดการ / ฟีเจอร์ห้อง (ห้องเดิม + custom) / เครื่องมือ */
 function renderRoomTabs(): void {
-  const active = selectedRoom;
+  const active = activeNav;
   superAdminRoomTabs.innerHTML = "";
+  superAdminRoomTabs.appendChild(navSection("จัดการ"));
+  superAdminRoomTabs.appendChild(navItem(MEMBER_TAB, "👥", "สมาชิก", () => selectMemberTab()));
+  superAdminRoomTabs.appendChild(navItem(ROOMS_TAB, "🏢", "ห้อง", () => selectRoomsTab()));
+  superAdminRoomTabs.appendChild(navSection("ฟีเจอร์ห้อง"));
   for (const room of allManagedRooms()) {
-    const btn = document.createElement("button");
-    btn.className = "super-admin-room-tab";
-    btn.textContent = room.label;
-    btn.dataset.room = room.code;
-    btn.addEventListener("click", () => selectRoom(room.code));
-    superAdminRoomTabs.appendChild(btn);
+    // ไม่ใส่ไอคอนหน้าชื่อห้อง (แสดงแค่ชื่อห้อง — ico ว่างไว้ให้ label ต่อบรรทัดเดียวกัน)
+    superAdminRoomTabs.appendChild(navItem(room.code, "", room.label, () => selectRoom(room.code)));
   }
-  // Room Manager tab — เพิ่ม/ลบห้องแบบกำหนดเอง
-  const roomsBtn = document.createElement("button");
-  roomsBtn.className = "super-admin-room-tab";
-  roomsBtn.textContent = "🏢 ห้อง";
-  roomsBtn.dataset.room = ROOMS_TAB;
-  roomsBtn.addEventListener("click", () => selectRoomsTab());
-  superAdminRoomTabs.appendChild(roomsBtn);
-  // Member tab — รายชื่อสมาชิกถาวร (ClickUp + Wheel)
-  const memberBtn = document.createElement("button");
-  memberBtn.className = "super-admin-room-tab";
-  memberBtn.textContent = "👥 Member";
-  memberBtn.dataset.room = MEMBER_TAB;
-  memberBtn.addEventListener("click", () => selectMemberTab());
-  superAdminRoomTabs.appendChild(memberBtn);
-  // QA Tool tab — data conversion page
-  const qaBtn = document.createElement("button");
-  qaBtn.className = "super-admin-room-tab";
-  qaBtn.textContent = "🧪 Encrypt Order Tracking";
-  qaBtn.dataset.room = QA_TOOL_TAB;
-  qaBtn.addEventListener("click", () => selectQaTool());
-  superAdminRoomTabs.appendChild(qaBtn);
-  // Coupon UAT tab — คูปองส่วนลด TA
-  const couponBtn = document.createElement("button");
-  couponBtn.className = "super-admin-room-tab";
-  couponBtn.textContent = "🎫 Coupon";
-  couponBtn.dataset.room = COUPON_UAT_TAB;
-  couponBtn.addEventListener("click", () => selectCouponUat());
-  superAdminRoomTabs.appendChild(couponBtn);
-  // rebuild แล้วคืน active ของ tab เดิม (re-render เกิดได้ตอน custom rooms เปลี่ยน)
+  superAdminRoomTabs.appendChild(navSection("เครื่องมือ"));
+  superAdminRoomTabs.appendChild(navItem(QA_TOOL_TAB, "🧪", "Encrypt Tool", () => selectQaTool()));
+  superAdminRoomTabs.appendChild(navItem(COUPON_UAT_TAB, "🎫", "Coupon UAT", () => selectCouponUat()));
+  superAdminRoomTabs.appendChild(navSection("ตั้งค่า"));
+  superAdminRoomTabs.appendChild(
+    navItem("__settings__", "⚙️", "การตั้งค่าระบบ", () => selectSettingsManagePage()),
+  );
+  // rebuild แล้วคืน active ของเมนูเดิม (re-render เกิดได้ตอน custom rooms เปลี่ยน)
   superAdminRoomTabs.querySelectorAll(".super-admin-room-tab").forEach((btn) => {
     const el = btn as HTMLButtonElement;
     if (el.dataset.room === active) el.classList.add("active");
@@ -218,6 +247,96 @@ function allManagedRooms(): { code: string; label: string }[] {
   ];
 }
 
+/** Show หน้า "การตั้งค่าระบบ" — ฟอร์มการ์ดโป๊กเกอร์/เวลาเคลียร์ข้อมูล/db report
+ *  (ย้ายมาจาก settings modal — โหลดค่าจาก DB ทุกครั้งที่เปิดหน้า) */
+function selectSettingsManagePage(): void {
+  selectedRoom = null;
+  activeNav = "__settings__";
+  detachRoomListeners();
+  superAdminRoomTabs.querySelectorAll(".super-admin-room-tab").forEach((btn) => {
+    const el = btn as HTMLButtonElement;
+    el.classList.toggle("active", el.dataset.room === "__settings__");
+  });
+  superAdminPermissions.classList.add("hidden");
+  qaToolPage.classList.add("hidden");
+  couponUatPage.classList.add("hidden");
+  memberManagePage.classList.add("hidden");
+  document.getElementById("room-manage-page")?.classList.add("hidden");
+  document.getElementById("settings-manage-page")?.classList.remove("hidden");
+  document.getElementById("super-admin-settings")?.classList.remove("hidden");
+  roomsTabActive = false;
+  memberTabActive = false;
+  superAdminPanel.classList.remove("qa-wide");
+  void loadSuperAdminSettingsData();
+}
+
+// ── Kebab menu (ปุ่ม ⋮ รายแถว — สไตล์ back-office) ─────────────────────
+
+interface KebabItem {
+  className: string;
+  label: string;
+  title: string;
+  danger?: boolean;
+  onClick: () => void;
+}
+
+/** ปิด kebab ที่เปิดอยู่ทั้งหมด */
+function closeAllKebabs(): void {
+  document.querySelectorAll(".kebab-menu:not(.hidden)").forEach((m) => m.classList.add("hidden"));
+  document.querySelectorAll(".kebab.open").forEach((b) => b.classList.remove("open"));
+}
+
+/** bind ครั้งเดียว — คลิกที่อื่น/กด Esc = ปิดเมนุ ⋮ ที่เปิดอยู่ */
+let kebabGlobalBound = false;
+function bindKebabGlobalClose(): void {
+  if (kebabGlobalBound) return;
+  kebabGlobalBound = true;
+  document.addEventListener("click", (e) => {
+    if (!(e.target instanceof HTMLElement) || !e.target.closest(".kebab-wrap")) closeAllKebabs();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeAllKebabs();
+  });
+}
+
+/** สร้างปุ่ม ⋮ + dropdown — item ใช้ class เดิม (เช่น member-row-btn perm)
+ *  เพื่อให้ logic/E2E ที่อ้าง class นั้นยังทำงานหลังเปิดเมนูแล้ว */
+function buildKebabMenu(items: KebabItem[]): HTMLElement {
+  const wrap = document.createElement("div");
+  wrap.className = "kebab-wrap";
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "member-row-btn kebab";
+  btn.textContent = "⋮";
+  btn.title = "การกระทำ";
+  btn.setAttribute("aria-label", "เปิดเมนูการกระทำ");
+  btn.setAttribute("aria-haspopup", "menu");
+  const menu = document.createElement("div");
+  menu.className = "kebab-menu hidden";
+  for (const it of items) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = `kebab-item ${it.className}${it.danger ? " danger" : ""}`;
+    b.textContent = it.label;
+    b.title = it.title;
+    b.addEventListener("click", () => {
+      closeAllKebabs();
+      it.onClick();
+    });
+    menu.appendChild(b);
+  }
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const willOpen = menu.classList.contains("hidden");
+    closeAllKebabs();
+    menu.classList.toggle("hidden", !willOpen);
+    btn.classList.toggle("open", willOpen);
+    btn.setAttribute("aria-expanded", String(willOpen));
+  });
+  wrap.append(btn, menu);
+  return wrap;
+}
+
 // ── Room Manager (เพิ่ม/ลบห้องแบบกำหนดเอง) ─────────────────────────────
 
 let roomsTabActive = false;
@@ -226,6 +345,7 @@ let roomFormBound = false;
 /** Show the Room Manager tab — เพิ่ม/ลบห้อง custom + ดูห้องทั้งหมด */
 function selectRoomsTab(): void {
   selectedRoom = null;
+  activeNav = ROOMS_TAB;
   detachRoomListeners();
   superAdminRoomTabs.querySelectorAll(".super-admin-room-tab").forEach((btn) => {
     const el = btn as HTMLButtonElement;
@@ -267,89 +387,157 @@ function bindRoomForm(): void {
   roomFormBound = true;
 }
 
-/** รายการห้อง: ห้องเดิม (ลบไม่ได้) + ห้อง custom (ลบได้) */
+/** รายการห้อง (ตาราง): ห้องเดิม (ลบไม่ได้) + ห้อง custom (ลบได้ผ่านเมนู ⋮) */
 function renderRoomManagerList(): void {
-  const list = document.getElementById("room-list");
-  if (!list) return;
-  list.textContent = "";
+  const body = document.getElementById("room-table-body");
+  if (!body) return;
+  body.textContent = "";
 
-  const headDefault = document.createElement("div");
-  headDefault.className = "member-col-header";
-  headDefault.textContent = "ห้องเดิมของระบบ";
-  list.appendChild(headDefault);
   for (const { code, label } of ROOM_OPTIONS) {
-    list.appendChild(buildRoomRow(code, label, false));
+    body.appendChild(buildRoomRow(code, label, false));
   }
-
-  const headCustom = document.createElement("div");
-  headCustom.className = "member-col-header";
-  headCustom.style.marginTop = "10px";
-  headCustom.textContent = `ห้องที่เพิ่มเอง (${getCustomRooms().length})`;
-  list.appendChild(headCustom);
-  const customs = getCustomRooms();
-  if (customs.length === 0) {
-    const empty = document.createElement("small");
-    empty.className = "form-hint";
-    empty.textContent = "ยังไม่มี — เพิ่มได้จากฟอร์มด้านบน ใช้ได้ทันทีไม่ต้อง deploy";
-    list.appendChild(empty);
+  for (const r of getCustomRooms()) {
+    body.appendChild(buildRoomRow(r.code, r.label, true, r.requireMember));
   }
-  for (const r of customs) {
-    list.appendChild(buildRoomRow(r.code, r.label, true, r.requireMember));
+  if (getCustomRooms().length === 0) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 4;
+    td.className = "admin-table-empty";
+    td.textContent = "ยังไม่มีห้องที่เพิ่มเอง — เพิ่มได้จากฟอร์มด้านบน ใช้ได้ทันทีไม่ต้อง deploy";
+    tr.appendChild(td);
+    body.appendChild(tr);
   }
 }
 
 function buildRoomRow(code: string, label: string, custom: boolean, requireMember = false): HTMLElement {
-  const row = document.createElement("div");
-  row.className = "member-row room-manage-row";
-  row.dataset.code = code;
+  const locked = isRoomLocked(code);
+  const tr = document.createElement("tr");
+  tr.className = "member-row room-manage-row";
+  tr.dataset.code = code;
+  if (locked) tr.dataset.locked = "1";
 
-  const nameWrap = document.createElement("span");
-  nameWrap.className = "member-row-name-wrap";
+  // ชื่อห้อง — แก้ไข inline ได้ (เฉพาะห้อง custom) ผ่านเมนู ⋮ → แก้ไขชื่อห้อง
+  const nameTd = document.createElement("td");
   const name = document.createElement("span");
   name.className = "member-row-name";
   name.textContent = label;
-  nameWrap.appendChild(name);
+  nameTd.appendChild(name);
+  if (locked) {
+    const lockChip = document.createElement("span");
+    lockChip.className = "member-perm-chip lock";
+    lockChip.textContent = "🔒 ล็อค";
+    lockChip.title = "ห้องถูกล็อก — ไม่มีใคร join ได้จนกว่าจะปลดล็อค";
+    nameTd.appendChild(lockChip);
+  }
+
+  const startEditLabel = (): void => {
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "member-row-input";
+    input.value = label;
+    input.maxLength = 30;
+    name.replaceWith(input);
+    input.focus();
+    input.select();
+    let done = false;
+    const save = () => {
+      if (done) return;
+      done = true;
+      if (input.value.trim() && input.value.trim() !== label) {
+        void updateCustomRoom(code, { label: input.value });
+      } else {
+        renderRoomManagerList();
+      }
+    };
+    input.addEventListener("blur", save);
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") input.blur();
+      if (e.key === "Escape") {
+        done = true;
+        renderRoomManagerList();
+      }
+    });
+  };
+
+  const codeTd = document.createElement("td");
   const codeEl = document.createElement("span");
   codeEl.className = "member-perm-chip";
   codeEl.textContent = code;
   codeEl.title = `รหัสห้อง (URL: ?room=${code})`;
-  nameWrap.appendChild(codeEl);
-  if (requireMember) {
-    const rm = document.createElement("span");
-    rm.className = "member-perm-chip overrides";
-    rm.textContent = "👤 บังคับเลือกชื่อ";
-    rm.title = "ห้องนี้บังคับเลือกชื่อสมาชิกตอน join (เหมือนห้อง poker squad) — ใช้ระบบสิทธิ์เต็มรูปแบบ";
-    nameWrap.appendChild(rm);
-  }
-  if (!custom) {
-    const def = document.createElement("span");
-    def.className = "member-perm-chip";
-    def.textContent = "default";
-    def.title = "ห้องเดิมของระบบ — ลบไม่ได้";
-    nameWrap.appendChild(def);
-  }
+  codeTd.appendChild(codeEl);
 
-  const btns = document.createElement("span");
-  btns.className = "member-row-btns";
+  const typeTd = document.createElement("td");
   if (custom) {
-    const delBtn = document.createElement("button");
-    delBtn.className = "member-row-btn delete";
-    delBtn.textContent = "✕";
-    delBtn.title = "ลบห้องออกจากลิสต์";
-    delBtn.addEventListener("click", () => {
-      void deleteCustomRoom(code);
-    });
-    btns.appendChild(delBtn);
+    const chip = document.createElement("span");
+    chip.className = "member-perm-chip overrides";
+    chip.textContent = requireMember ? "custom · 👤 บังคับเลือกชื่อ" : "custom";
+    chip.title = requireMember
+      ? "ห้องที่เพิ่มเอง + บังคับเลือกชื่อสมาชิกตอน join (เหมือนห้อง poker squad) — ใช้ระบบสิทธิ์เต็มรูปแบบ"
+      : "ห้องที่เพิ่มเอง — ใช้ฟอร์มเดิมแบบ TQM";
+    typeTd.appendChild(chip);
+  } else {
+    const chip = document.createElement("span");
+    chip.className = "member-perm-chip";
+    chip.textContent = "default";
+    chip.title = "ห้องเดิมของระบบ — ลบไม่ได้ (แต่ล็อคได้)";
+    typeTd.appendChild(chip);
   }
 
-  row.appendChild(nameWrap);
-  row.appendChild(btns);
-  return row;
+  // ⋮ การกระทำ: ล็อค/ปลดล็อค (ทุกห้อง) + แก้ไขชื่อ/บังคับชื่อ/ลบ (custom)
+  const actionsTd = document.createElement("td");
+  actionsTd.className = "td-actions";
+  const kebabItems: KebabItem[] = [
+    {
+      className: "member-row-btn lock",
+      label: locked ? "🔓 ปลดล็อคห้อง" : "🔒 ล็อคห้อง",
+      title: locked
+        ? "เปิดให้ join ได้ตามปกติ"
+        : "ล็อคห้อง — ไม่มีใคร join ได้ (รวม super admin) จนกว่าจะปลดล็อค",
+      onClick: () => {
+        void setRoomLock(code, !locked);
+      },
+    },
+  ];
+  if (custom) {
+    kebabItems.push(
+      {
+        className: "member-row-btn edit",
+        label: "✏️ แก้ไขชื่อห้อง",
+        title: "แก้ไขชื่อแสดงของห้อง (รหัสห้องแก้ไม่ได้)",
+        onClick: startEditLabel,
+      },
+      {
+        className: "member-row-btn require",
+        label: requireMember ? "👤 ปิดบังคับเลือกชื่อ" : "👤 เปิดบังคับเลือกชื่อ",
+        title: requireMember
+          ? "เปลี่ยนเป็นฟอร์มเดิมแบบ TQM (พิมพ์ชื่อเอง ไม่ผูกสิทธิ์รายคน)"
+          : "บังคับเลือกชื่อสมาชิกตอน join เหมือนห้อง poker squad — ใช้ระบบสิทธิ์เต็มรูปแบบ",
+        onClick: () => {
+          void updateCustomRoom(code, { requireMember: !requireMember });
+        },
+      },
+      {
+        className: "member-row-btn delete",
+        label: "🗑 ลบห้อง",
+        title: "ลบห้องออกจากลิสต์",
+        danger: true,
+        onClick: () => {
+          void deleteCustomRoom(code);
+        },
+      },
+    );
+  }
+  actionsTd.appendChild(buildKebabMenu(kebabItems));
+
+  tr.append(nameTd, codeTd, typeTd, actionsTd);
+  return tr;
 }
 
 /** Show the Coupon UAT page — hides room permissions and detaches room listeners */
 function selectCouponUat(): void {
   selectedRoom = null;
+  activeNav = COUPON_UAT_TAB;
   detachRoomListeners();
   superAdminRoomTabs.querySelectorAll(".super-admin-room-tab").forEach((btn) => {
     const el = btn as HTMLButtonElement;
@@ -360,6 +548,7 @@ function selectCouponUat(): void {
   couponUatPage.classList.remove("hidden");
   memberManagePage.classList.add("hidden");
   document.getElementById("room-manage-page")?.classList.add("hidden");
+  document.getElementById("settings-manage-page")?.classList.add("hidden");
   roomsTabActive = false;
   memberTabActive = false;
   // Widen panel + page for the coupon tables
@@ -370,6 +559,7 @@ function selectCouponUat(): void {
 /** Show the QA Tool page — hides room permissions and detaches room listeners */
 function selectQaTool(): void {
   selectedRoom = null;
+  activeNav = QA_TOOL_TAB;
   detachRoomListeners();
   superAdminRoomTabs.querySelectorAll(".super-admin-room-tab").forEach((btn) => {
     const el = btn as HTMLButtonElement;
@@ -380,6 +570,7 @@ function selectQaTool(): void {
   couponUatPage.classList.add("hidden");
   memberManagePage.classList.add("hidden");
   document.getElementById("room-manage-page")?.classList.add("hidden");
+  document.getElementById("settings-manage-page")?.classList.add("hidden");
   roomsTabActive = false;
   memberTabActive = false;
   // Widen panel + tool page for the long tool rows
@@ -391,6 +582,7 @@ function selectQaTool(): void {
  *  (Members = 6 คอลัมน์ PO/Dev/QA/UX/UI/Monkey King/Team + จัดการสิทธิ์รายคน) */
 function selectMemberTab(): void {
   selectedRoom = null;
+  activeNav = MEMBER_TAB;
   detachRoomListeners();
   superAdminRoomTabs.querySelectorAll(".super-admin-room-tab").forEach((btn) => {
     const el = btn as HTMLButtonElement;
@@ -409,14 +601,14 @@ function selectMemberTab(): void {
   // member list — re-render ตอนรายชื่อเปลี่ยน (เฉพาะตอน sub-tab Members แสดง)
   if (!unsubscribeMembers) {
     unsubscribeMembers = onMembersChanged(() => {
-      if (memberTabActive && memberSubTab === "members") renderMemberColumns();
+      if (memberTabActive && memberSubTab === "members") renderMemberTable();
     });
   }
   // permission profiles — badge/filter ในคอลัมน์ + real-time sync
   if (!unsubscribeProfiles) {
     unsubscribeProfiles = subscribeAllMemberProfiles((s) => {
       memberProfiles = s.profiles;
-      if (memberTabActive && memberSubTab === "members") renderMemberColumns();
+      if (memberTabActive && memberSubTab === "members") renderMemberTable();
     });
   }
 }
@@ -457,7 +649,7 @@ function applyMemberSubTab(): void {
   if (auditPane) auditPane.classList.toggle("hidden", memberSubTab !== "audit");
   if (memberSubTab === "members") {
     bindMemberToolbar();
-    renderMemberColumns();
+    renderMemberTable();
   } else if (memberSubTab === "templates") {
     if (templatesPane) renderRoleTemplatesPane(templatesPane);
   } else if (memberSubTab === "audit") {
@@ -465,15 +657,32 @@ function applyMemberSubTab(): void {
   }
 }
 
-/** bind search/filter ของ pane Members ครั้งเดียว (idempotent) */
+/** bind search/filter/ฟอร์มเพิ่มสมาชิก ของ pane Members ครั้งเดียว (idempotent) */
 let memberToolbarBound = false;
 function bindMemberToolbar(): void {
   if (memberToolbarBound) return;
   const search = document.getElementById("member-search") as HTMLInputElement | null;
+  const roleFilter = document.getElementById("member-role-filter") as HTMLSelectElement | null;
   const filter = document.getElementById("member-filter") as HTMLSelectElement | null;
   if (!search || !filter) return;
-  search.addEventListener("input", () => renderMemberColumns());
-  filter.addEventListener("change", () => renderMemberColumns());
+  search.addEventListener("input", () => renderMemberTable());
+  filter.addEventListener("change", () => renderMemberTable());
+  roleFilter?.addEventListener("change", () => renderMemberTable());
+  // ฟอร์มเพิ่มสมาชิก (+ เพิ่มสมาชิก) — ชื่อ + เลือก role จาก dropdown
+  const addName = document.getElementById("member-add-name") as HTMLInputElement | null;
+  const addRole = document.getElementById("member-add-role") as HTMLSelectElement | null;
+  const addBtn = document.getElementById("member-add-btn") as HTMLButtonElement | null;
+  const doAdd = (): void => {
+    if (!addName || !addRole) return;
+    void addMember(addName.value, addRole.value as Member["role"]).then((ok) => {
+      if (ok) addName.value = "";
+      addName.focus();
+    });
+  };
+  addBtn?.addEventListener("click", doAdd);
+  addName?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") doAdd();
+  });
   // Deputy Migration — ย้ายสิทธิ์ deputy hardcode เข้าระบบใหม่ (dry-run + confirm)
   document.getElementById("btn-deputy-migration")?.addEventListener("click", () => {
     openDeputyMigrationModal();
@@ -497,18 +706,22 @@ function detachRoomListeners(): void {
   }
 }
 
-/** Render 6 role columns with entries + inline edit/delete + add row
- *  + ปุ่มโล่ (จัดการสิทธิ์) + badge สำหรับ poker role (mk/team = กลุ่ม Wheel ไม่มีสิทธิ์) */
-function renderMemberColumns(): void {
+/** Render ตารางสมาชิก — ตารางเดียว (เรียง a-z) + กรอง role/สิทธิ์ + ⋮ รายแถว
+ *  (แทน layout คอลัมน์แยก role แบบเดิม — สไตล์ back-office) */
+function renderMemberTable(): void {
   // กัน re-render ทำล้าง input ที่กำลังแก้ไขอยู่ (pattern เดียวกับ clickup.ts)
   if (document.activeElement?.classList.contains("member-row-input")) return;
 
+  const body = document.getElementById("member-table-body");
+  if (!body) return;
   const searchEl = document.getElementById("member-search") as HTMLInputElement | null;
+  const roleFilterEl = document.getElementById("member-role-filter") as HTMLSelectElement | null;
   const filterEl = document.getElementById("member-filter") as HTMLSelectElement | null;
   const q = (searchEl?.value ?? "").trim().toLowerCase();
+  const roleFilter = roleFilterEl?.value ?? "all";
   const filter = filterEl?.value ?? "all";
 
-  /** ผ่านเงื่อนไขค้นหา + ตัวกรองสิทธิ์ (ใช้กับทุกคอลัมน์เหมือนกัน) */
+  /** ผ่านเงื่อนไขค้นหา + ตัวกรองสิทธิ์ */
   const passes = (name: string, id: string): boolean => {
     if (q && !name.toLowerCase().includes(q)) return false;
     const p = memberProfiles[id];
@@ -526,127 +739,46 @@ function renderMemberColumns(): void {
     return true; // all
   };
 
-  const all = getAllMembers();
-  memberColumns.innerHTML = "";
+  const entries = getAllMembers()
+    .filter(([, m]) => roleFilter === "all" || m.role === roleFilter)
+    .filter(([id, m]) => passes(m.name, id))
+    // เรียงชื่อ a-z (localeCompare จัดการพ่วงวรรณยุกต์ไทยให้ด้วย)
+    .sort(([, a], [, b]) => a.name.localeCompare(b.name, "th"));
 
-  for (const { code, label } of MEMBER_ROLES) {
-    // เรียงชื่อ a-z ต่อคอลัมน์ (localeCompare จัดการพ่วงวรรณยุกต์ไทยให้ด้วย)
-    const entries = all
-      .filter(([, m]) => m.role === code)
-      .filter(([id, m]) => passes(m.name, id))
-      .sort(([, a], [, b]) => a.name.localeCompare(b.name, "th"));
-
-    const col = document.createElement("div");
-    col.className = `member-col member-col--${code}`;
-
-    const header = document.createElement("div");
-    header.className = "member-col-header";
-    header.innerHTML = `${label} <span class="badge">${entries.length}</span>`;
-
-    const rows = document.createElement("div");
-    rows.className = "member-rows";
-    if (entries.length === 0) {
-      const empty = document.createElement("small");
-      empty.className = "form-hint";
-      empty.textContent = q || filter !== "all" ? "ไม่มีรายชื่อตรงเงื่อนไข" : "ยังไม่มีรายชื่อ";
-      rows.appendChild(empty);
-    }
-    for (const [id, m] of entries) {
-      rows.appendChild(buildMemberRow(id, m.name, m, code));
-    }
-
-    const addRow = document.createElement("div");
-    addRow.className = "member-add-row";
-    const input = document.createElement("input");
-    input.type = "text";
-    input.maxLength = 50;
-    input.autocomplete = "off";
-    input.placeholder = "เพิ่มชื่อ...";
-    const addBtn = document.createElement("button");
-    addBtn.className = "btn btn-primary";
-    addBtn.textContent = "+";
-    addBtn.title = `เพิ่มชื่อใน ${label}`;
-    const doAdd = () => {
-      void addMember(input.value, code).then((ok) => {
-        if (ok) input.value = "";
-        input.focus();
-      });
-    };
-    addBtn.addEventListener("click", doAdd);
-    input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") doAdd();
-    });
-
-    addRow.appendChild(input);
-    addRow.appendChild(addBtn);
-
-    col.appendChild(header);
-    col.appendChild(rows);
-    col.appendChild(addRow);
-    memberColumns.appendChild(col);
+  body.textContent = "";
+  if (entries.length === 0) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 4;
+    td.className = "admin-table-empty";
+    td.textContent =
+      q || filter !== "all" || roleFilter !== "all" ? "ไม่มีรายชื่อตรงเงื่อนไข" : "ยังไม่มีรายชื่อ";
+    tr.appendChild(td);
+    body.appendChild(tr);
+    return;
+  }
+  for (const [id, m] of entries) {
+    body.appendChild(buildMemberRow(id, m.name, m));
   }
 }
 
-/** One member row — name span + ปุ่มโล่ (poker role) + inline edit (✏️) + delete (✕)
+/** หนึ่งแถวสมาชิก (tr) — ชื่อ (inline edit ได้) | Role | สิทธิ์ chips | ⋮
  *  poker role (po/dev/qa/ux): แสดง badge access role พิเศษ + จำนวน override
  *  mk/team: กลุ่มห้อง Wheel — ไม่มี permission profile (แก้ชื่อ/ลบได้อย่างเดียว) */
-function buildMemberRow(id: string, name: string, member: Member, role: string): HTMLElement {
-  const row = document.createElement("div");
-  row.className = "member-row";
-  row.dataset.id = id;
+function buildMemberRow(id: string, name: string, member: Member): HTMLElement {
+  const role = member.role;
+  const tr = document.createElement("tr");
+  tr.className = "member-row";
+  tr.dataset.id = id;
 
-  const nameWrap = document.createElement("span");
-  nameWrap.className = "member-row-name-wrap";
+  // ชื่อ — swap เป็น input ตอนกด "แก้ชื่อ" จากเมนู ⋮
+  const nameTd = document.createElement("td");
   const nameSpan = document.createElement("span");
   nameSpan.className = "member-row-name";
   nameSpan.textContent = name;
-  nameWrap.appendChild(nameSpan);
+  nameTd.appendChild(nameSpan);
 
-  const isPokerRole = role === "po" || role === "dev" || role === "qa" || role === "ux";
-  if (isPokerRole) {
-    const p = memberProfiles[id];
-    if (p?.accessRole && p.accessRole !== "actual") {
-      const chip = document.createElement("span");
-      chip.className = "member-perm-chip";
-      chip.textContent = `🛡 ${p.accessRole.toUpperCase()}`;
-      chip.title = `Global Access Role = ${p.accessRole} (Actual Role ยังเป็น ${role})`;
-      nameWrap.appendChild(chip);
-    }
-    const globalCount = Object.keys(p?.global ?? {}).length;
-    const roomCount = Object.entries(p?.rooms ?? {}).reduce(
-      (n, [rid, cfg]) =>
-        n + Object.keys(cfg.overrides ?? {}).length + (cfg.accessRole && cfg.accessRole !== "actual" ? 1 : 0),
-      0,
-    );
-    if (globalCount + roomCount > 0) {
-      const chip = document.createElement("span");
-      chip.className = "member-perm-chip overrides";
-      chip.textContent = `⚙ ${globalCount + roomCount}`;
-      chip.title = `Override รวม ${globalCount} · รายห้อง ${roomCount}`;
-      nameWrap.appendChild(chip);
-    }
-  }
-
-  const btns = document.createElement("span");
-  btns.className = "member-row-btns";
-
-  if (isPokerRole) {
-    const permBtn = document.createElement("button");
-    permBtn.className = "member-row-btn perm";
-    permBtn.textContent = "🛡️";
-    permBtn.title = "จัดการสิทธิ์ (permission)";
-    permBtn.setAttribute("aria-label", `จัดการสิทธิ์ของ ${name}`);
-    permBtn.addEventListener("click", () => {
-      openMemberPermissionModal(id, { name, role: member.role });
-    });
-    btns.appendChild(permBtn);
-  }
-
-  const editBtn = document.createElement("button");
-  editBtn.className = "member-row-btn edit";
-  editBtn.textContent = "✏️";
-  editBtn.title = "แก้ไข";
-  editBtn.addEventListener("click", () => {
+  const startEdit = (): void => {
     const input = document.createElement("input");
     input.type = "text";
     input.className = "member-row-input";
@@ -665,42 +797,105 @@ function buildMemberRow(id: string, name: string, member: Member, role: string):
     input.addEventListener("keydown", (e) => {
       // Enter = ยืนยันผ่านการ blur — ให้ blur handler เป็นคน save เพื่อให้ focus
       // ออกจาก input "ก่อน" การเขียน DB เริ่ม (RTDB local echo ยิง listener ทันที
-      // ที่ update() ถูกเรียก — ถ้ายัง focus อยู่จะโดน guard กัน re-render ทำล้าย
+      // ที่ update() ถูกเรียก — ถ้ายัง focus อยู่จะโดน guard กัน re-render ทำล้าง
       // input แล้วแถวชื่อเก่าค้างไปจนกว่าจะมี event อื่น — bug เดิมของหน้านี้)
       if (e.key === "Enter") input.blur();
       if (e.key === "Escape") {
         done = true;
-        renderMemberColumns();
+        renderMemberTable();
       }
     });
-  });
+  };
 
-  const delBtn = document.createElement("button");
-  delBtn.className = "member-row-btn delete";
-  delBtn.textContent = "✕";
-  delBtn.title = "ลบ";
-  delBtn.addEventListener("click", () => {
-    void deleteMember(id).then(() => {
-      // ลบสมาชิก → ยกเลิก permission profile ของคนนี้ด้วย (กัน id เดิมถูกใช้ต่อ)
-      // ถ้ายังอยู่ในห้อง active session นั้นเสียสิทธิ์ที่ได้จาก profile ทันที (fail-safe)
-      void deleteMemberProfile(id, name, {
-        uid: state.currentUid ?? "unknown",
-        name: state.currentUser?.name ?? "super admin",
-      }).catch((err) => console.error("[MemberTab] delete profile failed:", err));
+  // Role
+  const roleTd = document.createElement("td");
+  const roleChip = document.createElement("span");
+  roleChip.className = "member-role-chip";
+  roleChip.textContent = MEMBER_ROLES.find((r) => r.code === role)?.label ?? role;
+  roleTd.appendChild(roleChip);
+
+  // สิทธิ์ chips (เฉพาะ poker role)
+  const permTd = document.createElement("td");
+  const isPokerRole = role === "po" || role === "dev" || role === "qa" || role === "ux";
+  if (isPokerRole) {
+    const p = memberProfiles[id];
+    if (p?.accessRole && p.accessRole !== "actual") {
+      const chip = document.createElement("span");
+      chip.className = "member-perm-chip";
+      chip.textContent = `🛡 ${p.accessRole.toUpperCase()}`;
+      chip.title = `Global Access Role = ${p.accessRole} (Actual Role ยังเป็น ${role})`;
+      permTd.appendChild(chip);
+    }
+    const globalCount = Object.keys(p?.global ?? {}).length;
+    const roomCount = Object.entries(p?.rooms ?? {}).reduce(
+      (n, [, cfg]) =>
+        n + Object.keys(cfg.overrides ?? {}).length + (cfg.accessRole && cfg.accessRole !== "actual" ? 1 : 0),
+      0,
+    );
+    if (globalCount + roomCount > 0) {
+      const chip = document.createElement("span");
+      chip.className = "member-perm-chip overrides";
+      chip.textContent = `⚙ ${globalCount + roomCount}`;
+      chip.title = `Override รวม ${globalCount} · รายห้อง ${roomCount}`;
+      permTd.appendChild(chip);
+    }
+    if (permTd.childElementCount === 0) {
+      const def = document.createElement("span");
+      def.className = "admin-table-muted";
+      def.textContent = "default";
+      permTd.appendChild(def);
+    }
+  } else {
+    const muted = document.createElement("span");
+    muted.className = "admin-table-muted";
+    muted.textContent = "กลุ่ม Wheel";
+    muted.title = "mk/team = bucket ห้อง Wheel — ไม่มี permission profile";
+    permTd.appendChild(muted);
+  }
+
+  // ⋮ การกระทำ — จัดการสิทธิ์ (เฉพาะ poker role) / แก้ชื่อ / ลบ
+  const actionsTd = document.createElement("td");
+  actionsTd.className = "td-actions";
+  const kebabItems: KebabItem[] = [];
+  if (isPokerRole) {
+    kebabItems.push({
+      className: "member-row-btn perm",
+      label: "🛡️ จัดการสิทธิ์",
+      title: "จัดการสิทธิ์ (permission)",
+      onClick: () => {
+        openMemberPermissionModal(id, { name, role: member.role });
+      },
     });
-  });
+  }
+  kebabItems.push(
+    { className: "member-row-btn edit", label: "✏️ แก้ชื่อ", title: "แก้ไขชื่อ", onClick: startEdit },
+    {
+      className: "member-row-btn delete",
+      label: "🗑 ลบ",
+      title: "ลบสมาชิก (พร้อม permission profile)",
+      danger: true,
+      onClick: () => {
+        void deleteMember(id).then(() => {
+          // ลบสมาชิก → ยกเลิก permission profile ของคนนี้ด้วย (กัน id เดิมถูกใช้ต่อ)
+          // ถ้ายังอยู่ในห้อง active session นั้นเสียสิทธิ์ที่ได้จาก profile ทันที (fail-safe)
+          void deleteMemberProfile(id, name, {
+            uid: state.currentUid ?? "unknown",
+            name: state.currentUser?.name ?? "super admin",
+          }).catch((err) => console.error("[MemberTab] delete profile failed:", err));
+        });
+      },
+    },
+  );
+  actionsTd.appendChild(buildKebabMenu(kebabItems));
 
-  btns.appendChild(editBtn);
-  btns.appendChild(delBtn);
-
-  row.appendChild(nameWrap);
-  row.appendChild(btns);
-  return row;
+  tr.append(nameTd, roleTd, permTd, actionsTd);
+  return tr;
 }
 
 /** Select a room and load its permissions */
 function selectRoom(roomCode: string): void {
   selectedRoom = roomCode;
+  activeNav = roomCode;
   // Update active tab
   superAdminRoomTabs.querySelectorAll(".super-admin-room-tab").forEach((btn) => {
     const el = btn as HTMLButtonElement;
@@ -715,6 +910,7 @@ function selectRoom(roomCode: string): void {
   couponUatPage.classList.remove("qa-wide");
   memberManagePage.classList.add("hidden");
   document.getElementById("room-manage-page")?.classList.add("hidden");
+  document.getElementById("settings-manage-page")?.classList.add("hidden");
   roomsTabActive = false;
   memberTabActive = false;
   superAdminPanel.classList.remove("qa-wide");

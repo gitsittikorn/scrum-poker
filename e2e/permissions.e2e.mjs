@@ -99,19 +99,35 @@ async function openMemberAdmin(browser) {
   return ctx;
 }
 
-/** เพิ่มสมาชิกผ่าน UI (คอลัมน์ role) */
+/** เพิ่มสมาชิกผ่าน UI (ตารางเดียว + ฟอร์ม "+ เพิ่มสมาชิก" บนสุด) — retry ได้เพราะ
+ *  ระบบปฏิเสธชื่อซ้ำเอง (กดซ้ำกรณี listener race ทำ row โผล่ช้า/พลาด) */
 async function addMemberViaUi(admin, name, roleCode) {
-  const col = admin.page.locator(`.member-col--${roleCode}`);
-  await col.locator(".member-add-row input").fill(name);
-  await col.locator(".member-add-row .btn").click();
-  await col.locator(".member-row", { hasText: name }).waitFor({ timeout: 15000 });
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    await admin.page.fill("#member-add-name", name);
+    await admin.page.selectOption("#member-add-role", roleCode);
+    await admin.page.click("#member-add-btn");
+    const ok = await admin.page
+      .locator(".member-row", { hasText: name })
+      .first()
+      .isVisible({ timeout: 15000 })
+      .catch(() => false);
+    if (ok) return;
+  }
+  throw new Error(`addMemberViaUi: "${name}" ไม่โผล่หลัง retry 3 ครั้ง (listener race)`);
 }
 
-/** เปิด permission modal ของสมาชิก (ปุ่มโล่) */
+/** เปิดเมนู ⋮ ของแถว (สมาชิก/ห้อง) แล้วกด action (perm/edit/delete) จาก dropdown */
+async function rowAction(rowLocator, actionClass) {
+  await rowLocator.locator(".member-row-btn.kebab").click();
+  await rowLocator.locator(`.kebab-item.member-row-btn.${actionClass}`).click();
+}
+
+/** เปิด permission modal ของสมาชิก (ผ่านเมนู ⋮) + ขยายราย action ย่อย (default ยุบเป็นกลุ่ม) */
 async function openPermModal(admin, name) {
   const row = admin.page.locator(".member-row", { hasText: name }).first();
-  await row.locator(".member-row-btn.perm").click();
+  await rowAction(row, "perm");
   await admin.page.waitForSelector("#permission-modal", { timeout: 10000 });
+  await admin.page.locator("#permission-modal .perm-expand-btn").click();
 }
 
 async function setGlobalAccessRole(admin, role) {
@@ -192,16 +208,25 @@ async function waitBtn(page, selector, visible, timeout = 20000) {
         for (const name of members) {
           const row = admin.page.locator(".member-row", { hasText: name }).first();
           if (await row.isVisible({ timeout: 3000 }).catch(() => false)) {
-            await row.locator(".member-row-btn.delete").click();
+            await rowAction(row, "delete");
             await admin.page.waitForTimeout(800); // ให้ deleteMemberProfile ทำงาน
           }
+        }
+        // เก็บสมาชิกขยะจากรอบก่อนที่ fail ก่อนตั้งค่า members array (leftover E2EPerm *)
+        for (let sweep = 0; sweep < 8; sweep++) {
+          const leftover = admin.page
+            .locator("#member-table-body .member-row", { hasText: "E2EPerm" })
+            .first();
+          if (!(await leftover.isVisible({ timeout: 1200 }).catch(() => false))) break;
+          await rowAction(leftover, "delete");
+          await admin.page.waitForTimeout(900);
         }
         // ลบห้อง custom ที่สร้าง (S30) ออกจากลิสต์ — ข้อมูล rooms/{code} เหลือให้
         // scheduled cleanup เก็บตามปกติ (เหมือนห้องทั่วไปที่คนเคย join)
         await admin.page.click('.super-admin-room-tab[data-room="__rooms__"]').catch(() => {});
         const customRow = admin.page.locator(`.room-manage-row[data-code="${CUSTOM_CODE}"]`);
         if (await customRow.isVisible({ timeout: 3000 }).catch(() => false)) {
-          await customRow.locator(".member-row-btn.delete").click();
+          await rowAction(customRow, "delete");
           await admin.page.waitForTimeout(600);
         }
         await admin.context.close().catch(() => {});
@@ -287,7 +312,7 @@ async function waitBtn(page, selector, visible, timeout = 20000) {
     const kickRow = admin.page
       .locator(".perm-pane:not(.hidden) .perm-row", { hasText: "เตะสมาชิกออกจากห้อง" })
       .first();
-    await kickRow.locator(".perm-state-select").selectOption("deny");
+    await kickRow.locator('.perm-tri-btn[data-state="deny"]').click();
     // สลับไป scope รายห้องแล้ว allow ห้อง ROOM
     await admin.page.locator(".perm-scope-tab", { hasText: "เฉพาะห้อง" }).click();
     await admin.page
@@ -301,7 +326,7 @@ async function waitBtn(page, selector, visible, timeout = 20000) {
     const kickRowRoom = admin.page
       .locator(".perm-pane:not(.hidden) .perm-row", { hasText: "เตะสมาชิกออกจากห้อง" })
       .first();
-    await kickRowRoom.locator(".perm-state-select").selectOption("allow");
+    await kickRowRoom.locator('.perm-tri-btn[data-state="allow"]').click();
     await savePermModal(admin);
     await closePermModal(admin);
     // ใน ROOM: plain มีสิทธิ์เตะ → เห็นปุ่มเตะบนการ์ดคนอื่น (มีคนอื่นอยู่ = dev อีกคนจาก S08 ออกแล้ว → join คนใหม่)
@@ -332,12 +357,8 @@ async function waitBtn(page, selector, visible, timeout = 20000) {
     const RENAMED = `E2EPerm Renamed ${uniq}`;
     // ⚠️ หลังกด edit ชื่อกลายเป็น <input> (value ไม่นับเป็น textContent) —
     // hasText:M_PLAIN เลย match แถวไม่ได้อีก ต้องจับ input ตรง ๆ
-    await admin.page
-      .locator(".member-row", { hasText: M_PLAIN })
-      .first()
-      .locator(".member-row-btn.edit")
-      .click();
-    const editInput = admin.page.locator(".member-col--dev .member-row-input").first();
+    await rowAction(admin.page.locator(".member-row", { hasText: M_PLAIN }).first(), "edit");
+    const editInput = admin.page.locator(".member-row-input").first();
     await editInput.fill(RENAMED);
     await editInput.press("Enter");
     // renderMemberColumns มี guard กันทำล้าย input ที่กำลัง focus — ต้อง blur ก่อน
@@ -374,7 +395,7 @@ async function waitBtn(page, selector, visible, timeout = 20000) {
     step("S11 ลบสมาชิกแล้วเพิ่มชื่อเดิม → ไม่ได้สิทธิ์เก่า");
     // ลบ RENAMED (มี access po)
     const delRow = admin.page.locator(".member-row", { hasText: RENAMED }).first();
-    await delRow.locator(".member-row-btn.delete").click();
+    await rowAction(delRow, "delete");
     await delRow.waitFor({ state: "detached", timeout: 15000 });
     await admin.page.waitForTimeout(1200); // ให้ deleteMemberProfile ทำงาน
     // เพิ่มชื่อเดิมใหม่
@@ -441,7 +462,7 @@ async function waitBtn(page, selector, visible, timeout = 20000) {
     const revealRow = admin.page
       .locator(".perm-pane:not(.hidden) .perm-row", { hasText: "Reveal ผลโหวต" })
       .first();
-    await revealRow.locator(".perm-state-select").selectOption("deny");
+    await revealRow.locator('.perm-tri-btn[data-state="deny"]').click();
     await savePermModal(admin);
     await closePermModal(admin);
     // 3) สมาชิก join ห้อง custom — ต้องเจอช่องเลือกชื่อจริง (requireMember) + join ได้

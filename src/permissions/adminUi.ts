@@ -33,6 +33,7 @@ import type {
   AccessRoleValue,
   MemberPermissionProfile,
   OverrideState,
+  PermissionCategory,
   PermissionKey,
   PermissionResolution,
   PermissionSource,
@@ -78,12 +79,12 @@ const ROLE_LABELS: Record<TemplateRole, string> = {
 };
 
 const SOURCE_LABELS: Record<PermissionSource, string> = {
-  room_override: "Override ห้องนี้",
+  room_override: "Override ห้อง",
   global_override: "Override รวม",
-  room_access_role: "Access Role ห้องนี้",
+  room_access_role: "Access Role ห้อง",
   global_access_role: "Global Access Role",
-  actual_role: "Role จริง (template)",
-  registry_default: "ค่า default ของระบบ",
+  actual_role: "Role จริง",
+  registry_default: "Default ระบบ",
 };
 
 /** key → feature flag ของห้องที่ผูกกัน (แสดง hint "ต้องผ่าน Feature ด้วย") */
@@ -182,6 +183,9 @@ export function openMemberPermissionModal(memberId: string, member: Member): voi
   let expectedUpdatedAt: number | null = null;
   let draft: ModalDraft = draftFromProfile(null);
   let scope: "global" | "room" = "global";
+  let search = "";
+  let expandAll = false; // แสดงราย action ย่อยของทุกกลุ่ม
+  const catExpandOverride = new Set<PermissionCategory>(); // กลุ่มที่สถานะตรงข้าม expandAll
   let selectedRoom: string = ROOM_OPTIONS[0]?.code ?? "Kitsune";
   let saving = false;
   let dirty = false;
@@ -267,6 +271,40 @@ export function openMemberPermissionModal(memberId: string, member: Member): voi
   globalPane.className = "perm-pane";
   const roomPane = document.createElement("div");
   roomPane.className = "perm-pane hidden";
+
+  // — ค้นหา action (ใช้กับ scope ที่กำลังดูอยู่) — แถวเดียวกับ scope tabs
+  const searchInput = document.createElement("input");
+  searchInput.type = "text";
+  searchInput.className = "super-admin-input perm-search-input";
+  searchInput.placeholder = "🔍 ค้นหา action... (ชื่อ / key เช่น reveal, chat)";
+  searchInput.autocomplete = "off";
+  searchInput.setAttribute("aria-label", "ค้นหา action");
+  searchInput.addEventListener("input", () => {
+    search = searchInput.value.trim().toLowerCase();
+    renderPermList(globalList, "global");
+    renderPermList(roomList, "room");
+  });
+
+  // — ขยาย/ย่อราย action ย่อยของทุกกลุ่ม (default ย่อ = ตั้งเป็นกลุ่ม) —
+  const expandBtn = document.createElement("button");
+  expandBtn.type = "button";
+  expandBtn.className = "perm-expand-btn";
+  expandBtn.title = "แสดง/ซ่อน action ย่อยในทุกกลุ่ม (กรณีต้องตั้งรายตัว)";
+  const updateExpandBtn = (): void => {
+    expandBtn.textContent = expandAll ? "▴ ย่อทั้งหมด" : "▾ รายละเอียด";
+  };
+  expandBtn.addEventListener("click", () => {
+    expandAll = !expandAll;
+    catExpandOverride.clear();
+    updateExpandBtn();
+    renderPermList(globalList, "global");
+    renderPermList(roomList, "room");
+  });
+  updateExpandBtn();
+
+  const topbar = document.createElement("div");
+  topbar.className = "perm-topbar";
+  topbar.append(scopeTabs, expandBtn, searchInput);
 
   // — global pane: access role + override list —
   const accessRow = document.createElement("div");
@@ -388,7 +426,7 @@ export function openMemberPermissionModal(memberId: string, member: Member): voi
   saveBtn.addEventListener("click", () => void doSave());
   footer.append(summary, cancelBtn, saveBtn);
 
-  content.append(header, metaRow, scopeTabs, globalPane, roomPane, footer);
+  content.append(header, metaRow, topbar, globalPane, roomPane, footer);
   overlay.appendChild(content);
   overlay.addEventListener("click", (e) => {
     if (e.target === overlay) confirmLoseDraft(closeModal);
@@ -446,62 +484,174 @@ export function openMemberPermissionModal(memberId: string, member: Member): voi
     });
   }
 
-  /** สร้าง list ของ action ทั้งหมด แบ่งตาม category — พร้อม tri-state + effective */
+  /** สร้าง list กลุ่มสิทธิ์ — default ย่อ: เห็นแค่หัวข้อกลุ่ม + ปุ่มชุดเดียวของกลุ่ม
+   *  (ตาม Role / ✓ ทั้งกลุ่ม / ✗ ทั้งกลุ่ม) · ขยายดู action ย่อยผ่าน ▸ หรือปุ่ม
+   *  "รายละเอียด" บน toolbar · ค้นหาแล้วกลุ่มที่เจอขยายอัตโนมัติ */
   function renderPermList(container: HTMLElement, scope: "global" | "room"): void {
     container.textContent = "";
+    let shown = 0;
     const roomId = scope === "room" ? selectedRoom : null;
+    const matches = (e: (typeof PERMISSION_REGISTRY)[number]): boolean =>
+      !search ||
+      e.name.toLowerCase().includes(search) ||
+      e.key.toLowerCase().includes(search) ||
+      e.description.toLowerCase().includes(search);
+
     for (const cat of CATEGORY_ORDER) {
-      const entries = PERMISSION_REGISTRY.filter((e) => e.category === cat);
+      const entries = PERMISSION_REGISTRY.filter((e) => e.category === cat && matches(e));
       if (entries.length === 0) continue;
+      const isExpanded = !!search || expandAll !== catExpandOverride.has(cat);
+      // ห่อทั้งหมวดใน .perm-cat (grid 2 คอลัมน์บนจอกว้าง — header span เต็มแถว)
+      const catWrap = document.createElement("div");
+      catWrap.className = "perm-cat";
       const catHeader = document.createElement("div");
       catHeader.className = "perm-cat-header";
-      catHeader.textContent = CATEGORY_LABELS[cat];
-      container.appendChild(catHeader);
 
-      for (const entry of entries) {
+      // ▸/▾ ขยาย-ย่อกลุ่ม
+      const catToggle = document.createElement("button");
+      catToggle.type = "button";
+      catToggle.className = "perm-cat-toggle";
+      catToggle.textContent = isExpanded ? "▾" : "▸";
+      catToggle.setAttribute("aria-expanded", String(isExpanded));
+      catToggle.title = isExpanded
+        ? "ย่อกลุ่ม"
+        : `ขยายดู ${entries.length} action ในกลุ่ม (กรณีต้องตั้งรายตัว)`;
+      catToggle.addEventListener("click", () => {
+        if (catExpandOverride.has(cat)) catExpandOverride.delete(cat);
+        else catExpandOverride.add(cat);
+        renderPermList(globalList, "global");
+        renderPermList(roomList, "room");
+      });
+      catHeader.appendChild(catToggle);
+
+      const catTitle = document.createElement("span");
+      catTitle.className = "perm-cat-title";
+      catTitle.textContent = `${CATEGORY_LABELS[cat]} · ${entries.length}`;
+      catTitle.title = `action ในกลุ่ม: ${entries.map((e) => e.name).join(" · ")}`;
+      catHeader.appendChild(catTitle);
+
+      // — ปุ่มควบคุมรวมของทั้งหมวด: ตั้งทุก action ในหมวดในคลิกเดียว —
+      const entryStates = entries.map((e) => readOverrideState(scope, e.key));
+      const allSame = entryStates.every((s) => s === entryStates[0]);
+      const bulkCurrent: OverrideState | "mixed" = allSame ? entryStates[0] : "mixed";
+      if (!allSame) {
+        const mixed = document.createElement("span");
+        mixed.className = "perm-cat-mixed";
+        mixed.textContent = "≈ ผสม";
+        mixed.title = "ในหมวดนี้มี override กับตาม Role ปนกัน — กดปุ่มเพื่อตั้งทั้งหมดให้เหมือนกัน";
+        catHeader.appendChild(mixed);
+      }
+      const bulkTri = document.createElement("div");
+      bulkTri.className = "perm-tri perm-tri--cat";
+      bulkTri.setAttribute("role", "group");
+      bulkTri.setAttribute("aria-label", `ตั้งทั้งหมวด ${CATEGORY_LABELS[cat]}`);
+      const bulkStates: { v: OverrideState; label: string; title: string }[] = [
+        { v: "inherit", label: "ตาม Role", title: "รีเซ็ตทั้งหมวดกลับตาม Role (ลบ override ทุกอันในหมวดนี้)" },
+        { v: "allow", label: "✓ ทั้งหมด", title: "อนุญาตทุก action ในหมวดนี้ (override)" },
+        { v: "deny", label: "✗ ทั้งหมด", title: "ปฏิเสธทุก action ในหมวดนี้ (override)" },
+      ];
+      for (const s of bulkStates) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = `perm-tri-btn${bulkCurrent === s.v ? " active" : ""}`;
+        btn.dataset.state = s.v;
+        btn.textContent = s.label;
+        btn.title = s.title;
+        btn.setAttribute("aria-pressed", String(bulkCurrent === s.v));
+        btn.addEventListener("click", () => {
+          if (bulkCurrent === s.v) return; // ทั้งหมวดเป็นค่านี้อยู่แล้ว
+          const roomCfg = scope === "room" ? ensureRoomCfg() : null;
+          for (const entry of entries) {
+            if (scope === "global") {
+              if (s.v === "inherit") delete draft.global[entry.key];
+              else draft.global[entry.key] = s.v === "allow";
+            } else if (roomCfg) {
+              if (s.v === "inherit") delete roomCfg.overrides![entry.key];
+              else roomCfg.overrides![entry.key] = s.v === "allow";
+            }
+          }
+          if (scope === "room") pruneRoomCfg();
+          markDirty();
+          renderAll();
+        });
+        bulkTri.appendChild(btn);
+      }
+      catHeader.appendChild(bulkTri);
+
+      // — ป้ายสรุปสิทธิ์ที่ได้จริงของทั้งกลุ่ม (ยุบอยู่ก็เห็น) —
+      const allowedCount = entries.filter((e) => previewResolve(e.key, roomId).allowed).length;
+      const effChip = document.createElement("span");
+      effChip.className = `perm-effective ${
+        allowedCount === entries.length ? "allow" : allowedCount === 0 ? "deny" : "some"
+      }`;
+      effChip.textContent =
+        allowedCount === entries.length
+          ? "✓ ทั้งกลุ่ม"
+          : allowedCount === 0
+            ? "✗ ทั้งกลุ่ม"
+            : `✓ ${allowedCount}/${entries.length}`;
+      effChip.title = `สิทธิ์ที่ได้จริงตอนนี้ (รวมทุกชั้น): อนุญาต ${allowedCount} จาก ${entries.length} action`;
+      catHeader.appendChild(effChip);
+      catWrap.appendChild(catHeader);
+
+      // ราย action ย่อย — แสดงเฉพาะตอนขยายกลุ่ม
+      if (isExpanded) {
+        for (const entry of entries) {
+        shown++;
         const row = document.createElement("div");
         row.className = "perm-row";
+        row.dataset.key = entry.key;
 
         const nameWrap = document.createElement("div");
         nameWrap.className = "perm-row-name";
         const nameEl = document.createElement("span");
         nameEl.className = "perm-row-title";
         nameEl.textContent = entry.name;
-        const featHint = FEATURE_BOUND_KEYS[entry.key];
-        if (featHint) {
-          const featEl = document.createElement("span");
-          featEl.className = "perm-feature-hint";
-          featEl.textContent = ` ⚑ ต้องผ่าน Feature "${featHint}" ของห้องด้วย`;
-          featEl.title = "สิทธิ์อนุญาตแล้ว แต่ถ้า super admin ปิด feature นี้ของห้อง ก็ใช้ไม่ได้ (Allowed by Permission / Blocked by Room Feature)";
-          nameWrap.appendChild(featEl);
-        }
         nameWrap.appendChild(nameEl);
-        nameWrap.title = `${entry.key} — ${entry.description}`;
+        // แสดงแค่ชื่อหลัก — คำอธิบาย/หมายเหตุย้ายไป tooltip (hover)
+        const hints: string[] = [entry.key, entry.description];
+        if (entry.actualRoleOnly) {
+          hints.push("โหวตตาม Role จริงเสมอ — access role เปลี่ยนสิทธิ์นี้ไม่ได้");
+        }
+        const featHint = FEATURE_BOUND_KEYS[entry.key];
+        if (featHint) hints.push(`ต้องผ่าน Feature "${featHint}" ของห้องด้วย`);
+        nameWrap.title = hints.join(" · ");
 
-        // tri-state select
-        const stateSel = document.createElement("select");
-        stateSel.className = "super-admin-input perm-state-select";
-        stateSel.setAttribute("aria-label", `สถานะ ${entry.name}`);
-        addOption(stateSel, "สืบทอด", "inherit");
-        addOption(stateSel, "✓ อนุญาต", "allow");
-        addOption(stateSel, "✗ ปฏิเสธ", "deny");
+        // tri-state segmented buttons — คลิกเดียว (สืบทอด / อนุญาต / ปฏิเสธ)
         const currentState = readOverrideState(scope, entry.key);
-        stateSel.value = currentState;
-        stateSel.classList.toggle("perm-state-explicit", currentState !== "inherit");
-        stateSel.addEventListener("change", () => {
-          const v = stateSel.value as OverrideState;
-          if (scope === "global") {
-            if (v === "inherit") delete draft.global[entry.key];
-            else draft.global[entry.key] = v === "allow";
-          } else {
-            const cfg = ensureRoomCfg();
-            if (v === "inherit") delete cfg.overrides![entry.key];
-            else cfg.overrides![entry.key] = v === "allow";
-            pruneRoomCfg();
-          }
-          markDirty();
-          renderAll();
-        });
+        const tri = document.createElement("div");
+        tri.className = "perm-tri";
+        tri.setAttribute("role", "group");
+        tri.setAttribute("aria-label", `สถานะ ${entry.name}`);
+        const states: { v: OverrideState; label: string; title: string }[] = [
+          { v: "inherit", label: "ตาม Role", title: "ไม่ override — ตาม Access Role / Role Template ของคนนี้ (ป้ายขวาบอกว่าได้ ✓ หรือ ✗)" },
+          { v: "allow", label: "✓ อนุญาต", title: "อนุญาตเสมอ — override เฉพาะคนนี้/ action นี้ ไม่สน Role" },
+          { v: "deny", label: "✗ ปฏิเสธ", title: "ปฏิเสธเสมอ — override เฉพาะคนนี้/ action นี้ ไม่สน Role" },
+        ];
+        for (const s of states) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = `perm-tri-btn${currentState === s.v ? " active" : ""}`;
+          btn.dataset.state = s.v;
+          btn.textContent = s.label;
+          btn.title = s.title;
+          btn.setAttribute("aria-pressed", String(currentState === s.v));
+          btn.addEventListener("click", () => {
+            if (currentState === s.v) return; // กดปุ่มที่ active อยู่แล้ว = ไม่มีอะไรเปลี่ยน
+            if (scope === "global") {
+              if (s.v === "inherit") delete draft.global[entry.key];
+              else draft.global[entry.key] = s.v === "allow";
+            } else {
+              const cfg = ensureRoomCfg();
+              if (s.v === "inherit") delete cfg.overrides![entry.key];
+              else cfg.overrides![entry.key] = s.v === "allow";
+              pruneRoomCfg();
+            }
+            markDirty();
+            renderAll();
+          });
+          tri.appendChild(btn);
+        }
 
         // effective + source
         const res = previewResolve(entry.key, scope === "room" ? selectedRoom : null);
@@ -510,9 +660,18 @@ export function openMemberPermissionModal(memberId: string, member: Member): voi
         eff.textContent = `${res.allowed ? "✓" : "✗"} ${SOURCE_LABELS[res.source]}`;
         eff.title = `Effective: ${res.allowed ? "อนุญาต" : "ปฏิเสธ"} — ที่มา: ${SOURCE_LABELS[res.source]}`;
 
-        row.append(nameWrap, stateSel, eff);
-        container.appendChild(row);
+          row.append(nameWrap, tri, eff);
+          catWrap.appendChild(row);
+        }
       }
+      container.appendChild(catWrap);
+    }
+
+    if (search && shown === 0) {
+      const empty = document.createElement("div");
+      empty.className = "perm-empty";
+      empty.textContent = `ไม่พบ action ที่ตรงกับ "${search}"`;
+      container.appendChild(empty);
     }
   }
 

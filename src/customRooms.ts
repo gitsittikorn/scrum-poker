@@ -19,7 +19,7 @@
  * Pattern เดียวกับ members.ts: listener เดียวต่อ app + cache ลง localStorage
  * (stale-while-revalidate) + retry/backoff ถ้า listener ค้าง
  */
-import { db, ref, set, remove, onValue, off } from "./firebase";
+import { db, ref, set, update, remove, onValue, off } from "./firebase";
 import { REAL_NAME_ROOMS, ROOM_OPTIONS } from "./constants";
 import { showToast } from "./ui";
 
@@ -186,6 +186,109 @@ export async function deleteCustomRoom(code: string): Promise<void> {
   } catch (e) {
     console.error("[CustomRooms] Delete error:", e);
     showToast("❌ ลบห้องไม่สำเร็จ");
+  }
+}
+
+/** แก้ไขห้อง custom (ชื่อแสดง / บังคับเลือกชื่อสมาชิก) — code แก้ไม่ได้ */
+export async function updateCustomRoom(
+  code: string,
+  patch: { label?: string; requireMember?: boolean },
+): Promise<boolean> {
+  const cur = getCustomRoom(code);
+  if (!cur) {
+    showToast(`⚠️ ไม่พบห้อง "${code}" (ห้องเดิมของระบบแก้ไม่ได้)`);
+    return false;
+  }
+  const fields: Partial<CustomRoom> = {};
+  if (patch.label !== undefined) {
+    const finalLabel = patch.label.trim().slice(0, 30);
+    if (!finalLabel) {
+      showToast("⚠️ ชื่อห้องห้ามว่าง");
+      return false;
+    }
+    fields.label = finalLabel;
+  }
+  if (patch.requireMember !== undefined) fields.requireMember = patch.requireMember;
+  try {
+    await update(ref(db, `${CUSTOM_ROOMS_PATH}/${code}`), fields);
+    showToast(`✏️ แก้ไขห้อง "${fields.label ?? cur.label}" แล้ว`);
+    return true;
+  } catch (e) {
+    console.error("[CustomRooms] Update error:", e);
+    showToast("❌ แก้ไขห้องไม่สำเร็จ");
+    return false;
+  }
+}
+
+// ── ล็อคห้อง (settings/roomLocks/{code}=true — ล็อคได้ทุกห้อง ทั้งเดิมและ custom) ──
+
+const ROOM_LOCKS_PATH = "settings/roomLocks";
+
+let locksCache: Record<string, boolean> = {};
+let locksListenerRef: ReturnType<typeof ref> | null = null;
+let locksRetryTimer: ReturnType<typeof setTimeout> | null = null;
+let locksRetryCount = 0;
+const lockSubscribers = new Set<() => void>();
+
+/** เริ่มฟัง settings/roomLocks (คู่กันกับ customRooms listener) */
+export function initRoomLocksListener(): void {
+  if (locksListenerRef || locksRetryTimer) return;
+  attachLocks();
+}
+
+function attachLocks(): void {
+  locksListenerRef = ref(db, ROOM_LOCKS_PATH);
+  onValue(
+    locksListenerRef,
+    (snap) => {
+      const raw = (snap.val() as Record<string, unknown> | null) ?? {};
+      locksCache = Object.fromEntries(
+        Object.entries(raw).filter(([, v]) => v === true).map(([code]) => [code, true]),
+      );
+      locksRetryCount = 0;
+      for (const cb of lockSubscribers) cb();
+    },
+    (err) => {
+      console.error("[RoomLocks] Listener error:", err);
+      scheduleLocksRetry();
+    },
+  );
+}
+
+function scheduleLocksRetry(): void {
+  if (locksRetryTimer) return;
+  if (locksListenerRef) {
+    off(locksListenerRef);
+    locksListenerRef = null;
+  }
+  const delay = Math.min(1000 * 2 ** locksRetryCount, 15000);
+  locksRetryCount++;
+  locksRetryTimer = setTimeout(() => {
+    locksRetryTimer = null;
+    attachLocks();
+  }, delay);
+}
+
+/** สมัครรับ event ตอนสถานะล็อคเปลี่ยน */
+export function onRoomLocksChanged(cb: () => void): () => void {
+  lockSubscribers.add(cb);
+  return () => lockSubscribers.delete(cb);
+}
+
+/** ห้องนี้ถูกล็อคอยู่ไหม */
+export function isRoomLocked(code: string): boolean {
+  return locksCache[code] === true;
+}
+
+/** ล็อค/ปลดล็อคห้อง — ล็อคแล้วทุกคน join ไม่ได้ (รวม super admin — ปลดล็อคก่อนเข้า) */
+export async function setRoomLock(code: string, locked: boolean): Promise<void> {
+  try {
+    if (locked) await set(ref(db, `${ROOM_LOCKS_PATH}/${code}`), true);
+    else await remove(ref(db, `${ROOM_LOCKS_PATH}/${code}`));
+    showToast(locked ? `🔒 ล็อคห้อง "${code}" แล้ว — ไม่มีใคร join ได้จนกว่าจะปลดล็อค` : `🔓 ปลดล็อคห้อง "${code}" แล้ว`);
+  } catch (e) {
+    console.error("[RoomLocks] Set error:", e);
+    showToast("❌ ตั้งค่าล็อคห้องไม่สำเร็จ");
   }
 }
 

@@ -224,6 +224,36 @@ function setSettingsLoading(loading: boolean): void {
   }
 }
 
+/** โหลดค่าตั้งค่าระบบ (เวลาเคลียร์ข้อมูล + การ์ดโป๊กเกอร์ + การ์ด Custom) จาก DB
+ *  ใส่ฟอร์ม — ใช้ทั้งตอนเปิด settings modal (super admin) และหน้า "การตั้งค่าระบบ"
+ *  ใน back-office (admin room sidebar) */
+export async function loadSuperAdminSettingsData(): Promise<void> {
+  const gen = ++settingsLoadGen;
+  setSettingsLoading(true);
+  try {
+    const [cleanupSnap, cardsSnap, customSnap, customDescSnap] = await Promise.all([
+      get(ref(db, `settings/cleanupTime`)),
+      get(ref(db, "settings/pokerCards")),
+      get(ref(db, "settings/pokerCustomCard")),
+      get(ref(db, "settings/pokerCustomCardDesc")),
+    ]);
+    cleanupTimeInput.value = cleanupSnap.exists() ? cleanupSnap.val() : "19:00";
+    fillPokerCardsForm(
+      cardsSnap.exists() && Array.isArray(cardsSnap.val()) ? cardsSnap.val() : null
+    );
+    refreshPokerSaveButton();
+    const customToggle = document.getElementById("poker-custom-enabled") as HTMLInputElement | null;
+    if (customToggle) customToggle.checked = !!customSnap.val();
+    const customDescInput = document.getElementById("poker-custom-desc") as HTMLInputElement | null;
+    if (customDescInput) {
+      customDescInput.value =
+        typeof customDescSnap.val() === "string" ? customDescSnap.val() : "";
+    }
+  } finally {
+    if (gen === settingsLoadGen) setSettingsLoading(false);
+  }
+}
+
 export async function openSettings(): Promise<void> {
   if (!state.currentRoom) return;
 
@@ -238,30 +268,7 @@ export async function openSettings(): Promise<void> {
     // เปิด modal ทันทีหลังตั้ง section visibility — ข้อมูลโหลด async ทีหลัง
     // (กัน race ที่ modal โผล่ช้าจนคลิกไปตกบน backdrop → modal ปิดเอง)
     settingsModal.classList.add("active");
-    const gen = ++settingsLoadGen;
-    setSettingsLoading(true);
-    try {
-      const [cleanupSnap, cardsSnap, customSnap, customDescSnap] = await Promise.all([
-        get(ref(db, `settings/cleanupTime`)),
-        get(ref(db, "settings/pokerCards")),
-        get(ref(db, "settings/pokerCustomCard")),
-        get(ref(db, "settings/pokerCustomCardDesc")),
-      ]);
-      cleanupTimeInput.value = cleanupSnap.exists() ? cleanupSnap.val() : "19:00";
-      fillPokerCardsForm(
-        cardsSnap.exists() && Array.isArray(cardsSnap.val()) ? cardsSnap.val() : null
-      );
-      refreshPokerSaveButton();
-      const customToggle = document.getElementById("poker-custom-enabled") as HTMLInputElement | null;
-      if (customToggle) customToggle.checked = !!customSnap.val();
-      const customDescInput = document.getElementById("poker-custom-desc") as HTMLInputElement | null;
-      if (customDescInput) {
-        customDescInput.value =
-          typeof customDescSnap.val() === "string" ? customDescSnap.val() : "";
-      }
-    } finally {
-      if (gen === settingsLoadGen) setSettingsLoading(false);
-    }
+    await loadSuperAdminSettingsData();
     return;
   }
 

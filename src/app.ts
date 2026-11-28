@@ -78,6 +78,7 @@ import { initCouponUat, initCouponStandalone, isCouponStandaloneUrl } from "./co
 import { initMembersListener, onMembersChanged, getAllMembers, getMemberIdByName } from "./members";
 import {
   initCustomRoomsListener,
+  initRoomLocksListener,
   onCustomRoomsChanged,
   getCustomRooms,
   isRealNameRoom,
@@ -152,6 +153,8 @@ function init(): void {
   onMembersChanged(refreshRealNameOptions);
   // Custom rooms (ห้องที่ super admin เพิ่มเอง) — เติมใน dropdown หน้าแรกแบบ real-time
   initCustomRoomsListener();
+  // สถานะล็อคห้อง (settings/roomLocks) — ใช้กันตอน join + แสดงใน back-office
+  initRoomLocksListener();
   onCustomRoomsChanged(() => {
     syncRoomSelect(roomSelect, getCustomRooms());
     refreshRealNameOptions(); // ห้องใหม่อาจเป็นแบบบังคับเลือกชื่อ

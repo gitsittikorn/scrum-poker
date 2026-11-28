@@ -2,7 +2,7 @@ import { destroySuperAdminPanel, initSuperAdminPanel } from "./admin";
 import { destroyChat, initChat, sendSystemMessage, syncChatInputState } from "./chat";
 import { AUTO_UNLOCK_SECONDS, FEATURES } from "./config";
 import { APP_VERSION, SUPER_ADMIN_NAME } from "./constants";
-import { isRealNameRoom } from "./customRooms";
+import { isRealNameRoom, isRoomLocked } from "./customRooms";
 import { noNeedTaskCheckbox, realnameSelect, roleSelect, roomCodeDisplay, roomSelect, userBadge } from "./dom";
 import {
   db,
@@ -111,6 +111,24 @@ async function doJoinRoom(): Promise<void> {
   ) {
     showToast("🛡️ ต้องใช้ชื่อและ Role admin เท่านั้น");
     return;
+  }
+
+  // 🔒 ห้องถูกล็อค (super admin ล็อคจาก back-office) — บล็อคการ join ทุกกรณี
+  if (isRoomLocked(roomCode)) {
+    showToast(`🔒 ห้องนี้ถูกล็อกชั่วคราว — ติดต่อ admin เพื่อปลดล็อค`);
+    roomSelect.focus();
+    return;
+  }
+  // cache อาจยังไม่โหลด (listener race) — เช็คตรงจาก DB อีกชั้นกันพลาด
+  try {
+    const lockSnap = await get(ref(db, `settings/roomLocks/${roomCode}`));
+    if (lockSnap.val() === true) {
+      showToast(`🔒 ห้องนี้ถูกล็อกชั่วคราว — ติดต่อ admin เพื่อปลดล็อค`);
+      roomSelect.focus();
+      return;
+    }
+  } catch {
+    /* อ่านไม่ได้ (rules/network) — ปล่อยผ่านตามค่าเดิม ไม่บล็อคคนใช้งานหลัก */
   }
 
   // ห้องบังคับเลือกชื่อจริง (poker เดิม + ห้อง custom ที่ super admin ติ๊ก requireMember)

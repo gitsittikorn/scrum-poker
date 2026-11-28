@@ -1608,58 +1608,342 @@ button.task-history-po.active {
 .col-3 { grid-template-columns: 1fr 1fr 1fr; }
 .col-4 { grid-template-columns: 1fr 1fr 1fr 1fr; }
 
-/* ===== Super Admin Panel ===== */
-.super-admin-panel {
-  max-width: 640px;
-  margin: 0 auto;
-  padding: 24px 20px 0;
+/* ═══════ Super Admin Back-Office — sidebar ซ้าย + เนื้อหาขวา (สไตล์ admin panel) ═══════ */
+/* sidebar เป็น navy เข้มคงที่ทั้ง 2 ธีม (เหมือน back-office ทั่วไป) */
+.admin-shell {
+  display: flex;
+  gap: 0;
+  align-items: stretch;
+  width: 100%;
+  min-height: 70vh;
 }
-.super-admin-header {
+.admin-sidebar {
+  width: 250px;
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  margin-bottom: 16px;
+  gap: 14px;
+  padding: 18px 12px;
+  background: #0e2247;
+  border-radius: var(--radius) 0 0 var(--radius);
+  overflow-y: auto;
 }
-.super-admin-title {
-  font-size: 1.3rem;
+.admin-profile {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.06);
+}
+.admin-avatar {
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  font-size: 1.1rem;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #062033;
+}
+.admin-profile-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.admin-username {
   font-weight: 800;
-  background: linear-gradient(135deg, var(--warning), var(--danger));
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
+  color: #fff;
+  font-size: 0.95rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.admin-role-label {
+  font-size: 0.72rem;
+  color: #8fa3c7;
+  letter-spacing: 0.4px;
+}
+.admin-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.admin-nav-section {
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  color: #64789e;
+  padding: 12px 10px 4px;
+}
+.admin-nav-section:first-child {
+  padding-top: 2px;
+}
+/* รายการเมนู — คง class .super-admin-room-tab + data-room เดิม (E2E ใช้อยู่) */
+.admin-nav .super-admin-room-tab {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 12px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: #c4d2ec;
+  font-size: 0.92rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+.admin-nav .super-admin-room-tab:hover {
+  background: rgba(255, 255, 255, 0.07);
+  color: #fff;
+}
+.admin-nav .super-admin-room-tab.active {
+  background: var(--accent);
+  color: #062033;
+  font-weight: 800;
+}
+.admin-nav-ico {
+  width: 22px;
+  text-align: center;
+  flex-shrink: 0;
+}
+.admin-nav-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.admin-content {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px;
+  background: var(--bg-primary);
+  border: 1px solid var(--border);
+  border-left: none;
+  border-radius: 0 var(--radius) var(--radius) 0;
+}
+/* การ์ดเนื้อหา (white/dark card ตามธีม) */
+.admin-card {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 18px 20px;
+}
+.admin-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.admin-page-title {
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: var(--text-primary);
+  margin-bottom: 2px;
 }
 .super-admin-subtitle {
-  font-size: 0.85rem;
+  font-size: 0.82rem;
   color: var(--text-muted);
 }
-
-.super-admin-room-tabs {
+/* ตาราง back-office */
+.admin-table-wrap {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: visible;
+  background: var(--bg-card);
+}
+.admin-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.92rem;
+  table-layout: fixed; /* คอลัมน์คงที่ — กันชื่อสั้นทำคอลัมน์ยุบแล้วเกิดช่องว่างปลายแถว */
+}
+/* คอลัมน์ Role / สิทธิ์ (หรือ รหัส / ประเภท ในตารางห้อง) กว้างคงที่ */
+.admin-table th:nth-child(2),
+.admin-table td:nth-child(2) {
+  width: 175px;
+}
+.admin-table th:nth-child(3),
+.admin-table td:nth-child(3) {
+  width: 300px;
+}
+.admin-table .member-row-name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.admin-table th {
+  text-align: left;
+  font-size: 0.74rem;
+  font-weight: 800;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  background: var(--bg-input);
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+}
+.admin-table td {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-primary);
+  vertical-align: middle;
+}
+.admin-table tbody tr:last-child td {
+  border-bottom: none;
+}
+/* ⚠️ ทับ display:flex เดิมของ .member-row (layout คอลัมน์แบบเก่า) —
+   ในตารางต้องเป็น table-row คอลัมน์ถึงจะกว้างตามที่กำหนด */
+.admin-table tr.member-row {
+  display: table-row;
+  align-items: unset;
+  gap: unset;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+}
+.admin-table tbody tr:hover td {
+  background: var(--bg-input);
+}
+.admin-table .th-actions,
+.admin-table .td-actions {
+  width: 56px;
+  text-align: right;
+}
+.admin-table-empty {
+  text-align: center;
+  color: var(--text-muted);
+  padding: 22px 14px !important;
+  font-size: 0.88rem;
+}
+.admin-table-muted {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  white-space: nowrap;
+}
+.member-role-chip {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  white-space: nowrap;
+}
+/* เมนู ⋮ (kebab) รายแถว */
+.kebab-wrap {
+  position: relative;
+  display: inline-block;
+}
+.member-row-btn.kebab {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  font-size: 1.1rem;
+  font-weight: 800;
+  line-height: 1;
+}
+.member-row-btn.kebab.open {
+  background: var(--accent);
+  color: #062033;
+}
+.kebab-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 60;
+  min-width: 180px;
+  padding: 6px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  box-shadow: 0 12px 32px var(--shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.kebab-menu.hidden {
+  display: none;
+}
+.kebab-item {
+  padding: 9px 12px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  color: var(--text-primary);
+  font-size: 0.88rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.kebab-item:hover {
+  background: var(--bg-input);
+}
+.kebab-item.danger {
+  color: var(--danger);
+}
+.kebab-item.danger:hover {
+  background: var(--danger-glow);
+}
+.member-perm-chip.lock {
+  margin-left: 8px;
+  color: var(--warning);
+  border-color: var(--warning);
+}
+/* toolbar ฟิลเตอร์ + แถบเพิ่มสมาชิก (หน้าตาราง) */
+.member-toolbar {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
-  margin-bottom: 16px;
+  margin-bottom: 10px;
 }
-.super-admin-room-tab {
-  padding: 8px 16px;
-  border: 2px solid var(--border);
+.member-add-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  border: 1px dashed var(--border);
   border-radius: var(--radius-sm);
-  background: var(--bg-card);
-  color: var(--text-secondary);
-  font-size: 1.05rem;
-  font-weight: 700;
-  cursor: pointer;
-  transition: all var(--transition);
+  margin-bottom: 12px;
+  background: var(--bg-input);
 }
-.super-admin-room-tab:hover {
-  border-color: var(--accent);
+.member-add-bar input[type="text"] {
+  flex: 1;
+  min-width: 200px;
+  padding: 8px 12px;
+  border: 2px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-secondary);
   color: var(--text-primary);
+  font-size: 0.95rem;
+  text-align: left;
+  outline: none;
 }
-.super-admin-room-tab.active {
+.member-add-bar input[type="text"]:focus {
   border-color: var(--accent);
-  background: rgba(0, 212, 255, 0.1);
-  color: var(--accent);
 }
-
+/* โทนศัพท์เดิมที่ยังถูกใช้ */
 .super-admin-permissions {
   background: var(--bg-secondary);
   border: 1px solid var(--border);
@@ -1667,10 +1951,30 @@ button.task-history-po.active {
   padding: 20px;
 }
 .super-admin-room-name {
-  font-size: 1rem;
+  font-size: 1.15rem;
   font-weight: 800;
-  margin-bottom: 14px;
   color: var(--text-primary);
+}
+/* มือถือ: sidebar ย่อเป็นแถบบนแนวนอน */
+@media (max-width: 900px) {
+  .admin-shell {
+    flex-direction: column;
+  }
+  .admin-sidebar {
+    width: 100%;
+    border-radius: var(--radius) var(--radius) 0 0;
+  }
+  .admin-nav {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+  .admin-nav-section {
+    width: 100%;
+  }
+  .admin-content {
+    border-left: 1px solid var(--border);
+    border-radius: 0 0 var(--radius) var(--radius);
+  }
 }
 
 .super-admin-feature-row {
@@ -1960,8 +2264,18 @@ button.task-history-po.active {
   gap: 8px;
   margin: 0 0 12px;
 }
-.member-toolbar .super-admin-input {
-  max-width: 240px;
+/* dropdown ฟิลเตอร์ใน toolbar + แถบเพิ่มสมาชิก — override width:80px/text-align:center ของ .super-admin-input */
+.member-toolbar .super-admin-input,
+.member-add-bar .super-admin-input {
+  width: auto;
+  min-width: 170px;
+  max-width: 260px;
+  text-align: left;
+  font-size: 0.95rem;
+}
+.member-toolbar #member-search {
+  flex: 1;
+  min-width: 200px;
 }
 /* badge สิทธิ์ในแถวชื่อสมาชิก */
 .member-row-name-wrap {
@@ -2005,13 +2319,24 @@ button.task-history-po.active {
 .permission-modal-overlay {
   z-index: 1000; /* สูงกว่า confirm modal — เปิด confirm ทับ modal นี้ได้ */
 }
-.permission-modal-content {
-  width: min(720px, calc(100vw - 24px));
-  max-height: min(86vh, 900px);
+/* ⚠️ ใช้ 2 class ชนะ .modal-content (max-width 380px) ที่อยู่ท้ายไฟล์เสมอ */
+.modal-content.permission-modal-content {
+  width: min(1100px, calc(100vw - 32px));
+  max-width: min(1100px, calc(100vw - 32px));
+  max-height: min(92vh, 1000px);
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 18px 16px;
+  gap: 12px;
+  padding: 20px 20px 14px;
+}
+/* modal สิทธิ์รายคน = เต็มจอ (scope ด้วย overlay ของ modal นี้โดยเฉพาะ —
+   deputy migration modal ที่ใช้ .permission-modal-content ร่วมกันยังคงขนาดเดิม) */
+.modal-overlay.permission-modal-overlay .modal-content.permission-modal-content {
+  width: calc(100vw - 24px);
+  height: calc(100vh - 24px);
+  max-width: none;
+  max-height: none;
+  padding: 20px 24px 14px;
 }
 .permission-modal-header {
   display: flex;
@@ -2036,13 +2361,26 @@ button.task-history-po.active {
   font-size: 0.82rem;
   color: var(--text-muted);
 }
+.perm-topbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.perm-topbar .perm-search-input {
+  flex: 1;
+  width: auto;
+  max-width: 560px;
+  margin-left: auto;
+  text-align: left;
+  font-size: 1rem;
+  padding: 8px 14px;
+}
 .perm-scope-tabs {
   display: flex;
   gap: 8px;
 }
 .perm-scope-tab {
-  flex: 1;
-  padding: 8px 10px;
+  padding: 8px 14px;
   border: 1.5px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--bg-secondary);
@@ -2061,6 +2399,7 @@ button.task-history-po.active {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  flex: 1; /* ให้ list ยืดเต็มความสูงที่เหลือของ modal */
   min-height: 0;
 }
 .perm-access-row {
@@ -2070,81 +2409,173 @@ button.task-history-po.active {
   gap: 8px;
 }
 .perm-access-label {
-  font-size: 0.85rem;
+  font-size: 0.95rem;
   font-weight: 700;
   color: var(--text-secondary);
 }
 .perm-access-select {
-  max-width: 260px;
+  width: auto; /* ทับ width:80px/text-align:center ของ .super-admin-input */
+  min-width: 260px;
+  max-width: 460px;
+  text-align: left;
+  font-size: 1rem;
+  padding: 8px 12px;
 }
-/* รายการ action — สกรอลล์แนวตั้งภายใน modal (mobile เลื่อนได้ครบ) */
+/* รายการกลุ่มสิทธิ์ — แต่ละกลุ่มเป็น "การ์ด" แยกกันชัดเจน (ขอบ + แถบสีซ้าย +
+   ช่องไฟระหว่างการ์ด) ในการ์ด: header = แถบหัวกลุ่ม + ปุ่มชุดเดียวของกลุ่ม ·
+   ตอนขยาย ราย action เรียง 2 คอลัมน์บนจอกว้าง */
 .perm-list {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--bg-secondary);
   overflow-y: auto;
-  max-height: 44vh;
-  padding: 4px 0;
+  flex: 1;
+  min-height: 160px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.perm-cat {
+  display: grid;
+  grid-template-columns: 1fr;
+  align-items: center;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-sm);
+}
+@media (min-width: 1200px) {
+  .perm-cat {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 20px;
+  }
+}
+.perm-cat-toggle {
+  background: none;
+  border: none;
+  color: var(--accent);
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+  padding: 6px 8px;
+  flex-shrink: 0;
 }
 .perm-cat-header {
+  grid-column: 1 / -1;
   position: sticky;
   top: 0;
-  background: var(--bg-secondary);
-  font-size: 0.8rem;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  background: var(--bg-input);
+  font-size: 0.88rem;
   font-weight: 800;
   color: var(--accent);
-  padding: 8px 12px 4px;
+  padding: 6px 10px 6px 4px;
   border-bottom: 1px solid var(--border);
+  border-radius: calc(var(--radius-sm) - 1px) calc(var(--radius-sm) - 1px) 0 0;
   z-index: 1;
+}
+.perm-cat-header:last-child {
+  border-radius: calc(var(--radius-sm) - 1px);
+}
+.perm-cat-title {
+  flex: 1;
+}
+.perm-cat-mixed {
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--accent2);
+  background: var(--accent2-glow);
+  border-radius: 999px;
+  padding: 2px 9px;
+  white-space: nowrap;
+}
+/* ปุ่มควบคุมรวมบนหัวข้อหมวด — เล็กกว่าของแถว */
+.perm-tri--cat .perm-tri-btn {
+  padding: 3px 10px;
+  font-size: 0.74rem;
 }
 .perm-row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 12px;
+  gap: 12px;
+  padding: 5px 14px 6px;
   border-bottom: 1px solid var(--border);
 }
 .perm-row:last-child {
   border-bottom: none;
+  border-radius: 0 0 calc(var(--radius-sm) - 1px) calc(var(--radius-sm) - 1px);
 }
 .perm-row-name {
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 1px;
 }
 .perm-row-title {
-  font-size: 0.88rem;
+  font-size: 0.94rem;
+  font-weight: 600;
+  line-height: 1.35;
   color: var(--text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.perm-feature-hint {
-  font-size: 0.7rem;
+.perm-empty {
+  padding: 18px 14px;
+  font-size: 0.85rem;
   color: var(--text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  text-align: center;
 }
-.perm-state-select {
-  width: 108px;
+/* tri-state segmented: คลิกเดียวเปลี่ยน สืบทอด/อนุญาต/ปฏิเสธ (แทน dropdown) */
+.perm-tri {
+  display: flex;
   flex-shrink: 0;
-  font-size: 0.82rem;
-  padding: 4px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--bg-input);
 }
-.perm-state-select.perm-state-explicit {
-  border-color: var(--accent2);
+.perm-tri-btn {
+  padding: 7px 16px;
+  font-size: 0.86rem;
   font-weight: 700;
+  border: none;
+  border-right: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+.perm-tri-btn:last-child {
+  border-right: none;
+}
+.perm-tri-btn:hover {
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+}
+.perm-tri-btn.active[data-state="inherit"] {
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+}
+.perm-tri-btn.active[data-state="allow"] {
+  background: var(--success-glow);
+  color: var(--success);
+}
+.perm-tri-btn.active[data-state="deny"] {
+  background: var(--danger-glow);
+  color: var(--danger);
 }
 .perm-effective {
   flex-shrink: 0;
-  width: 150px;
-  font-size: 0.75rem;
+  width: 178px;
+  font-size: 0.8rem;
   font-weight: 700;
   text-align: center;
-  padding: 3px 6px;
+  padding: 5px 10px;
   border-radius: 999px;
   white-space: nowrap;
   overflow: hidden;
@@ -2157,6 +2588,25 @@ button.task-history-po.active {
 .perm-effective.deny {
   color: var(--danger);
   background: var(--danger-glow);
+}
+.perm-effective.some {
+  color: var(--text-secondary);
+  background: var(--bg-secondary);
+}
+.perm-expand-btn {
+  padding: 7px 14px;
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.perm-expand-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 .perm-footer {
   display: flex;
@@ -2178,21 +2628,28 @@ button.task-history-po.active {
   background: none;
   padding: 6px 12px;
   font-size: 0.85rem;
+  align-self: flex-start;
 }
 .btn-perm-reset:hover {
   background: var(--danger);
   color: #fff;
 }
-/* mobile: แถว action ย่อเป็น 2 บรรทัด chip effective ลงบรรทัดใหม่ */
+/* mobile: ชื่อ action ขึ้นบรรทัดเต็ม ปุ่ม tri + effective ลงบรรทัดใหม่ */
 @media (max-width: 640px) {
   .perm-row {
     flex-wrap: wrap;
+    gap: 6px 8px;
   }
   .perm-row-name {
     flex: 1 1 100%;
   }
-  .perm-state-select {
+  .perm-tri {
+    flex: 1.6;
+  }
+  .perm-tri-btn {
     flex: 1;
+    padding: 7px 2px;
+    font-size: 0.76rem;
   }
   .perm-effective {
     width: auto;
@@ -2201,6 +2658,19 @@ button.task-history-po.active {
   }
   .perm-access-select {
     max-width: 100%;
+  }
+  .perm-topbar {
+    flex-wrap: wrap;
+  }
+  .perm-topbar .perm-search-input {
+    max-width: 100%;
+  }
+  .perm-scope-tab {
+    flex: 1;
+  }
+  .modal-content.permission-modal-content {
+    padding: 14px 12px 10px;
+    gap: 10px;
   }
 }
 
@@ -2402,9 +2872,12 @@ button.task-history-po.active {
   padding: 24px 20px 0;
 }
 /* Wider layout while tool rows are shown — rows are long horizontal lines */
-.qa-tool-page.qa-wide,
-.super-admin-panel.qa-wide {
+.qa-tool-page.qa-wide {
   max-width: 960px;
+}
+/* admin shell ตอนเปิดหน้าเครื่องมือ — ปลดล็อกความกว้างของ content */
+.admin-shell.qa-wide .admin-content {
+  align-items: stretch;
 }
 /* Standalone (?qa=1) — own page, wide by default */
 .qa-tool-page.qa-standalone {

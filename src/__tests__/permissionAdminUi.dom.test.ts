@@ -85,27 +85,44 @@ const emit = (path: string, value: unknown): void => {
 const MEMBER = { name: "Cing", role: "dev" as const };
 const MEMBER_ID = "m-cing";
 
-const openModal = (): HTMLElement => {
+/** เปิด modal — default ขยายราย action ย่อยให้แล้ว (เคสที่ต้องยืนยันสถานะยุบส่ง false) */
+const openModal = (expand = true): HTMLElement => {
   adminUi.openMemberPermissionModal(MEMBER_ID, MEMBER);
   const overlay = document.getElementById("permission-modal");
   if (!overlay) throw new Error("modal not mounted");
   // จำลอง snapshot แรกของ listener ทั้งสอง (cache sync emit แล้วในตัว store)
   emit("admin/rolePermissions", null);
   emit("admin/memberPermissions", null);
+  if (expand) expandDetails(overlay);
   return overlay;
 };
 
-const rowSelect = (overlay: HTMLElement, actionName: string): HTMLSelectElement => {
-  const sel = overlay.querySelector<HTMLSelectElement>(
-    `.perm-pane:not(.hidden) .perm-row .perm-state-select[aria-label="สถานะ ${CSS.escape(actionName)}"]`,
-  );
-  if (!sel) throw new Error(`no state select for ${actionName}`);
-  return sel;
+const rowByAction = (overlay: HTMLElement, actionName: string): HTMLElement => {
+  const rows = Array.from(overlay.querySelectorAll<HTMLElement>(".perm-pane:not(.hidden) .perm-row"));
+  const row = rows.find((r) => r.querySelector(".perm-row-title")?.textContent === actionName);
+  if (!row) throw new Error(`no perm-row for ${actionName}`);
+  return row;
 };
+
+/** กดปุ่ม tri-state (สืบทอด/allow/deny) ของ action ใน scope ที่กำลังแสดง */
+const setState = (overlay: HTMLElement, actionName: string, state: string): void => {
+  rowByAction(overlay, actionName)
+    .querySelector<HTMLButtonElement>(`.perm-tri-btn[data-state="${state}"]`)!
+    .click();
+};
+
+/** อ่านค่า tri-state ที่ active อยู่ (inherit/allow/deny) */
+const activeState = (overlay: HTMLElement, actionName: string): string =>
+  rowByAction(overlay, actionName).querySelector(".perm-tri-btn.active")?.getAttribute("data-state") ?? "?";
 
 const changeSelect = (sel: HTMLSelectElement, value: string): void => {
   sel.value = value;
   sel.dispatchEvent(new Event("change", { bubbles: true }));
+};
+
+/** กดปุ่ม "รายละเอียด" — ขยายราย action ย่อยของทุกกลุ่ม (default ยุบเห็นแค่กลุ่ม) */
+const expandDetails = (overlay: HTMLElement): void => {
+  overlay.querySelector<HTMLButtonElement>(".perm-expand-btn")!.click();
 };
 
 /** flush microtasks จน chain ของ get → transaction → catch ทำงานเสร็จ */
@@ -115,12 +132,17 @@ const flushAsync = async (): Promise<void> => {
 };
 
 describe("Member Permission Modal", () => {
-  it("เปิด modal ได้ — แสดงทุก action แบ่งตาม category + actual role read-only", () => {
-    const overlay = openModal();
-    const rows = overlay.querySelectorAll(".perm-pane:not(.hidden) .perm-row");
-    expect(rows.length).toBe(PERMISSION_REGISTRY.length);
+  it("เปิด modal ได้ — default ยุบเห็นแค่การ์ดกลุ่ม ขยายแล้วครบทุก action + actual role read-only", () => {
+    const overlay = openModal(false);
+    // default: เห็นเฉพาะหัวการ์ดกลุ่ม (ไม่มีราย action ย่อย)
     const cats = overlay.querySelectorAll(".perm-pane:not(.hidden) .perm-cat-header");
     expect(cats.length).toBeGreaterThan(5);
+    expect(overlay.querySelectorAll(".perm-pane:not(.hidden) .perm-row").length).toBe(0);
+    // กดขยาย → ครบทุก action
+    expandDetails(overlay);
+    expect(overlay.querySelectorAll(".perm-pane:not(.hidden) .perm-row").length).toBe(
+      PERMISSION_REGISTRY.length,
+    );
     expect(overlay.querySelector(".perm-meta-row")?.textContent).toContain("Actual Role");
     expect(overlay.querySelector(".perm-meta-row")?.textContent).toContain("Dev");
     overlay.remove();
@@ -128,7 +150,7 @@ describe("Member Permission Modal", () => {
 
   it("effective + source: Dev ปกติเห็น reveal = ✗ จาก template dev", () => {
     const overlay = openModal();
-    const row = rowSelect(overlay, "Reveal ผลโหวต").closest(".perm-row")!;
+    const row = rowByAction(overlay, "Reveal ผลโหวต");
     const eff = row.querySelector(".perm-effective")!;
     expect(eff.textContent).toContain("✗");
     expect(eff.textContent).toContain("Role จริง");
@@ -140,7 +162,7 @@ describe("Member Permission Modal", () => {
     const accessSel = overlay.querySelector<HTMLSelectElement>(".perm-access-select");
     expect(accessSel).toBeTruthy();
     changeSelect(accessSel!, "po");
-    const row = rowSelect(overlay, "Reveal ผลโหวต").closest(".perm-row")!;
+    const row = rowByAction(overlay, "Reveal ผลโหวต");
     expect(row.querySelector(".perm-effective")!.textContent).toContain("✓");
     expect(row.querySelector(".perm-effective")!.textContent).toContain("Global Access Role");
     overlay.remove();
@@ -149,7 +171,7 @@ describe("Member Permission Modal", () => {
   it("action โหวตใช้ actual role เป็นฐาน แม้ตั้ง access PO", () => {
     const overlay = openModal();
     changeSelect(overlay.querySelector<HTMLSelectElement>(".perm-access-select")!, "po");
-    const row = rowSelect(overlay, "โหวตการ์ด point").closest(".perm-row")!;
+    const row = rowByAction(overlay, "โหวตการ์ด point");
     const eff = row.querySelector(".perm-effective")!;
     expect(eff.textContent).toContain("✓");
     expect(eff.textContent).toContain("Role จริง"); // ไม่ใช่ Global Access Role
@@ -158,7 +180,7 @@ describe("Member Permission Modal", () => {
 
   it("override deny บน action (explicit false ไม่หายไป) + save → runTransaction ครั้งเดียวพร้อม payload", async () => {
     const overlay = openModal();
-    changeSelect(rowSelect(overlay, "ส่งข้อความแชท"), "deny");
+    setState(overlay, "ส่งข้อความแชท", "deny");
     const saveBtn = overlay.querySelector<HTMLButtonElement>(".perm-footer .btn-primary")!;
     saveBtn.click();
     await Promise.resolve();
@@ -176,7 +198,7 @@ describe("Member Permission Modal", () => {
 
   it("double-click Save กดซ้อนไม่สร้าง transaction ซ้ำ", async () => {
     const overlay = openModal();
-    changeSelect(rowSelect(overlay, "ส่งข้อความแชท"), "deny");
+    setState(overlay, "ส่งข้อความแชท", "deny");
     const saveBtn = overlay.querySelector<HTMLButtonElement>(".perm-footer .btn-primary")!;
     saveBtn.click();
     saveBtn.click(); // กดซ้อนทันที
@@ -199,7 +221,7 @@ describe("Member Permission Modal", () => {
   it("กด Cancel ตอนมี draft ไม่ได้ save → confirm ก่อน + ไม่มีการเขียน DB", async () => {
     const { showConfirmModal } = await import("../ui");
     const overlay = openModal();
-    changeSelect(rowSelect(overlay, "ส่งข้อความแชท"), "deny");
+    setState(overlay, "ส่งข้อความแชท", "deny");
     overlay.querySelector<HTMLButtonElement>(".btn-confirm-cancel")!.click();
     expect(vi.mocked(showConfirmModal).mock.calls.length).toBe(1);
     const firebase = await import("../firebase");
@@ -211,14 +233,14 @@ describe("Member Permission Modal", () => {
     const { showConfirmModal } = await import("../ui");
     h.txResult.committed = false; // transaction abort (updatedAt ไม่ตรง)
     const overlay = openModal();
-    changeSelect(rowSelect(overlay, "ส่งข้อความแชท"), "deny");
+    setState(overlay, "ส่งข้อความแชท", "deny");
     overlay.querySelector<HTMLButtonElement>(".perm-footer .btn-primary")!.click();
     await flushAsync();
     expect(vi.mocked(showConfirmModal).mock.calls.length).toBe(1);
     const opts = vi.mocked(showConfirmModal).mock.calls[0][0];
     expect(opts.title).toContain("พร้อมกัน");
-    // draft ยังถูกเก็บ (select ยังเป็น deny)
-    expect(rowSelect(overlay, "ส่งข้อความแชท").value).toBe("deny");
+    // draft ยังถูกเก็บ (ปุ่ม deny ยัง active)
+    expect(activeState(overlay, "ส่งข้อความแชท")).toBe("deny");
     overlay.remove();
   });
 
@@ -226,12 +248,12 @@ describe("Member Permission Modal", () => {
     const { showConfirmModal } = await import("../ui");
     const overlay = openModal();
     changeSelect(overlay.querySelector<HTMLSelectElement>(".perm-access-select")!, "po");
-    changeSelect(rowSelect(overlay, "ส่งข้อความแชท"), "deny");
+    setState(overlay, "ส่งข้อความแชท", "deny");
     overlay.querySelector<HTMLButtonElement>(".btn-perm-reset")!.click();
     const opts = vi.mocked(showConfirmModal).mock.calls[vi.mocked(showConfirmModal).mock.calls.length - 1][0];
     opts.onConfirm?.(); // ผู้ใช้ยืนยัน
     expect(overlay.querySelector<HTMLSelectElement>(".perm-access-select")!.value).toBe("");
-    expect(rowSelect(overlay, "ส่งข้อความแชท").value).toBe("inherit");
+    expect(activeState(overlay, "ส่งข้อความแชท")).toBe("inherit");
     overlay.remove();
   });
 
@@ -244,7 +266,7 @@ describe("Member Permission Modal", () => {
     // selects ใน room pane: [room, roomAccess]
     expect(selects.length).toBe(2);
     changeSelect(selects[0], "Phoenix");
-    changeSelect(rowSelect(overlay, "เตะสมาชิกออกจากห้อง"), "allow");
+    setState(overlay, "เตะสมาชิกออกจากห้อง", "allow");
     overlay.querySelector<HTMLButtonElement>(".perm-footer .btn-primary")!.click();
     await flushAsync();
     const firebase = await import("../firebase");
@@ -258,8 +280,56 @@ describe("Member Permission Modal", () => {
   it("profile เปลี่ยนจากคนอื่น (real-time) ตอน modal เปิดอยู่และไม่มี draft → รีเฟรชค่าใหม่", () => {
     const overlay = openModal();
     emit("admin/memberPermissions", { [MEMBER_ID]: { accessRole: "po", updatedAt: 9 } });
-    const row = rowSelect(overlay, "Reveal ผลโหวต").closest(".perm-row")!;
+    const row = rowByAction(overlay, "Reveal ผลโหวต");
     expect(row.querySelector(".perm-effective")!.textContent).toContain("✓");
+    overlay.remove();
+  });
+
+  it("ค้นหา action กรองแถวใน modal ได้", () => {
+    const overlay = openModal();
+    const search = overlay.querySelector<HTMLInputElement>(".perm-topbar input")!;
+    search.value = "reveal";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    const rows = overlay.querySelectorAll(".perm-pane:not(.hidden) .perm-row");
+    expect(rows.length).toBe(1); // "reveal" ตรงเฉพาะ voting_reveal (ชื่อ+key)
+    expect(rows[0].querySelector(".perm-row-title")!.textContent).toBe("Reveal ผลโหวต");
+    overlay.remove();
+  });
+
+  it("ปุ่มหมวด: กด ✗ ทั้งหมด → ทุก action ในหมวดเป็น deny + กลับด้วยตาม Role", () => {
+    const overlay = openModal();
+    // ⚠️ renderAll สร้าง DOM ใหม่ทั้ง list หลังทุกคลิก — ต้อง re-query ทุกครั้ง
+    const findWheelCat = () =>
+      Array.from(overlay.querySelectorAll<HTMLElement>(".perm-pane:not(.hidden) .perm-cat")).find((c) =>
+        c.querySelector(".perm-cat-title")?.textContent?.includes("Wheel"),
+      )!;
+    expect(findWheelCat().querySelectorAll(".perm-row").length).toBe(5); // wheel มี 5 action
+    findWheelCat()
+      .querySelector<HTMLButtonElement>('.perm-tri--cat .perm-tri-btn[data-state="deny"]')!
+      .click();
+    for (const r of findWheelCat().querySelectorAll(".perm-row")) {
+      expect(r.querySelector(".perm-tri-btn.active")?.getAttribute("data-state")).toBe("deny");
+    }
+    // ปุ่มหมวดตอนนี้ active = deny
+    expect(findWheelCat().querySelector(".perm-tri--cat .perm-tri-btn.active")?.getAttribute("data-state")).toBe("deny");
+    // กด "ตาม Role" ที่หมวด → กลับ inherit ทั้งหมด + ป้ายผสมหาย
+    findWheelCat()
+      .querySelector<HTMLButtonElement>('.perm-tri--cat .perm-tri-btn[data-state="inherit"]')!
+      .click();
+    for (const r of findWheelCat().querySelectorAll(".perm-row")) {
+      expect(r.querySelector(".perm-tri-btn.active")?.getAttribute("data-state")).toBe("inherit");
+    }
+    expect(findWheelCat().querySelector(".perm-cat-mixed")).toBeNull();
+    overlay.remove();
+  });
+
+  it("ปุ่มหมวด + ผสม: override รายแถวแล้ว header ขึ้น ≈ ผสม", () => {
+    const overlay = openModal();
+    setState(overlay, "หมุนกงล้อ", "deny"); // override เดี่ยวในหมวด Wheel
+    const cat = Array.from(overlay.querySelectorAll<HTMLElement>(".perm-pane:not(.hidden) .perm-cat")).find(
+      (c) => c.querySelector(".perm-cat-title")?.textContent?.includes("Wheel"),
+    )!;
+    expect(cat.querySelector(".perm-cat-mixed")?.textContent).toContain("ผสม");
     overlay.remove();
   });
 });

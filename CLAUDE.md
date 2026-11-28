@@ -97,9 +97,14 @@ admin/  ← สิทธิ์ทั้งหมดอยู่นอก rooms/ 
 ```
 
 ## Features
-- **Rooms**: 6 squad rooms (Kitsune, Phoenix, Raiju, UX/UI, Cold, ColdJiab) + **ห้องแบบกำหนดเอง** — super admin เพิ่ม/ลบเองผ่าน panel (tab 🏢 ห้อง): โผล่ใน dropdown หน้าแรก/tab admin/Room Selector ของสิทธิ์แบบ real-time · ติ๊ก "บังคับเลือกชื่อสมาชิก" = เหมือนห้อง poker (ใช้ระบบสิทธิ์+ClickUp เต็มรูปแบบ) · เก็บที่ `settings/customRooms` รอดการล้างห้อง
+- **Rooms**: 6 squad rooms (Kitsune, Phoenix, Raiju, UX/UI, Cold, ColdJiab) + **ห้องแบบกำหนดเอง** — super admin เพิ่ม/ลบ/แก้ไข (ชื่อ+บังคับเลือกชื่อ) เองผ่าน back-office (หน้า 🏢 ห้อง): โผล่ใน dropdown หน้าแรก/tab admin/Room Selector ของสิทธิ์แบบ real-time · เก็บที่ `settings/customRooms` รอดการล้างห้อง
+- **🔒 ล็อคห้อง**: super admin ล็อคห้องได้ทุกห้อง (เดิม+custom) จากเมนู ⋮ ในหน้า 🏢 ห้อง — เก็บที่ `settings/roomLocks/{code}` · ล็อคแล้ว**ทุกคน join ไม่ได้** (เช็ค 2 ชั้น: cache + get ตรงใน `doJoinRoom`) · chip 🔒 แสดงในตารางห้อง real-time
 - **Real Name (ClickUp identity)**: ฟอร์มหน้าแรก = ชื่อในวงการ + Role + ชื่อสำหรับระบุตัวตนใน ClickUp (dropdown กรองตาม role จาก member list — บังคับเฉพาะ Kitsune/Phoenix/Raiju/UXUI/Cold/ColdJiab; Wheel/TQM1/TQM2/admin ใช้ฟอร์มเดิม) → ClickUp attendees ใช้ `realName ?? name`, ห้อง poker/wheel ในห้อง poker แสดงชื่อเล่น, ห้อง Wheel แสดงชื่อจริงจาก member list
-- **Member list (super admin tab Member)**: 5 คอลัมน์ PO/Dev/QA/UX/UI/Monkey King เพิ่ม/ลบ/แก้ไข เรียง a-z — เก็บถาวรที่ `members/` ไม่โดนลบตอนเคลียร์ข้อมูลทั้งหมด; `mk` (Monkey King) เป็น bucket ทีมสำหรับห้อง Wheel เท่านั้น ไม่ใช่ role จริง (คนหนึ่งมี entry ซ้อน 2 คอลัมน์; All ใน wheel dedupe ชื่อ); แก้/ลบระหว่างเซสชัน คนในห้องใช้ชื่อ snapshot จนจบเซสชัน; ห้อง Wheel ดึง entries จากตรงนี้แยกตาม role (dropdown All/PO/Dev/QA/UX/UI/Monkey King) และ**ไม่แสดง section ดึง task ClickUp**
+- **Back-Office (super admin — admin room)**: sidebar navy ซ้าย (โปรไฟล์ + เมนูแบ่ง section: จัดการ / ฟีเจอร์ห้อง / เครื่องมือ / ตั้งค่า) + เนื้อหาขวาเป็นการ์ด — item เมนูใช้ class `.super-admin-room-tab` + `data-room` เดิม (E2E ผูกอยู่)
+  - **👥 สมาชิก**: ตารางเดียว (ชื่อ/Role/สิทธิ์/⋮) + filter ค้นหา+role+สิทธิ์ + ฟอร์ม "+ เพิ่มสมาชิก" (ชื่อ+role dropdown) · ทุก action ผ่านเมนู ⋮ (จัดการสิทธิ์/แก้ชื่อ/ลบ) — item ใน kebab คง class เดิม (`.member-row-btn.perm/.edit/.delete`) · sub-tabs: รายชื่อ+สิทธิ์ / Role Templates / Audit Logs
+  - **🏢 ห้อง**: ตารางห้อง + ฟอร์มเพิ่ม + ⋮ (ล็อค/ปลดล็อคทุกห้อง · แก้ชื่อ+สลับบังคับเลือกชื่อ+ลบ เฉพาะ custom)
+  - **⚙️ การตั้งค่าระบบ**: หน้าเต็ม (ย้ายจาก settings modal) — การ์ดโป๊กเกอร์ทุกห้อง · เวลาเคลียร์ข้อมูลอัตโนมัติ · เคลียร์ทุกห้อง · DB report · ปุ่ม ⚙️ มุมขวาบนถูกซ่อนเฉพาะห้อง admin (ห้อง poker ยังใช้ gear สำหรับ room settings ของ PO)
+- **Member list (super admin)**: เก็บถาวรที่ `members/` ไม่โดนลบตอนเคลียร์ข้อมูลทั้งหมด; `mk` (Monkey King) เป็น bucket ทีมสำหรับห้อง Wheel เท่านั้น ไม่ใช่ role จริง (คนหนึ่งมี entry ซ้อนหลาย role; All ใน wheel dedupe ชื่อ); แก้/ลบระหว่างเซสชัน คนในห้องใช้ชื่อ snapshot จนจบเซสชัน; ห้อง Wheel ดึง entries จากตรงนี้แยกตาม role (dropdown All/PO/Dev/QA/UX/UI/Monkey King) และ**ไม่แสดง section ดึง task ClickUp**
 - **Roles**: PO (admin), Dev, QA, UX/UI — PO can reveal/reset/delete
 - **No Need checkboxes (admin ของห้อง)**: ผูกกับ task ปัจจุบัน (default unchecked + disabled จนกว่าจะดึง task, reset เมื่อดึงใหม่/เคลียร์/บันทึกจบรอบ — sync ทั้งห้องผ่าน `rooms/{roomId}/<flag>`):
   - **No Need Test** (`noNeedTest`) — ตัด QA: การ์ดล็อค + เคลียร์ point QA + reveal/save ไม่นับ QA + comment "QA: no need test" + **ติด tag "no need test" ใน ClickUp**
@@ -146,6 +151,7 @@ admin/  ← สิทธิ์ทั้งหมดอยู่นอก rooms/ 
 **Super Admin** (`isSuperAdmin` — ชื่อ admin889 + role admin + ห้อง admin) เป็นระบบแยก: Access Role = PO **ไม่มีสิทธิ์เข้า panel/แก้ template ได้** (ไม่มี permission key ไหนแตะ)
 
 ## Architecture Patterns
+- **⚠️ CSS modal trap**: `.modal-content` (max-width 380px) อยู่**ท้าย** style.css เสมอ — modal ที่ต้องกว้างกว่านั้น ใช้ selector 2 class (`.modal-content.xxx-content`) ตอน override ไม่งั้น `max-width: 380px` ทับ `width:` แบบเงียบ ๆ (เคยทำ Permission Modal ตั้ง 720px แต่โดนบีบเหลือ 380px จริง)
 - Shared state via `state` object in `state.ts` (no state library)
 - `onValue()` for room data, `onChildAdded` + `onChildChanged` for chat messages
 - `onDisconnect()` for presence (online status + typing cleanup)

@@ -165,71 +165,194 @@
         </div>
       </section>
 
-      <!-- Super Admin Panel (visible only in admin room) -->
-      <div id="super-admin-panel" class="super-admin-panel hidden">
-        <div class="super-admin-header">
-          <span class="super-admin-title">🛡️ Super Admin Panel</span>
-          <span class="super-admin-subtitle">จัดการ Feature Permissions แต่ละห้อง</span>
-        </div>
-        <div class="super-admin-room-tabs" id="super-admin-room-tabs">
-          <!-- Room tabs rendered by JS -->
-        </div>
-        <div id="super-admin-permissions" class="super-admin-permissions hidden">
-          <div class="super-admin-room-name" id="super-admin-room-name"></div>
+      <!-- ═══ Super Admin Back-Office — sidebar ซ้าย + เนื้อหาขวา (visible only in admin room) ═══ -->
+      <div id="super-admin-panel" class="admin-shell hidden">
+        <aside class="admin-sidebar">
+          <div class="admin-profile">
+            <span class="admin-avatar">🛡️</span>
+            <span class="admin-profile-text">
+              <span class="admin-username" id="admin-username">Super admin</span>
+              <span class="admin-role-label">back office</span>
+            </span>
+          </div>
+          <!-- เมนู render ด้วย JS (กลุ่ม: จัดการ / ฟีเจอร์ห้อง / เครื่องมือ) -->
+          <nav id="super-admin-room-tabs" class="admin-nav"></nav>
+        </aside>
+
+        <div class="admin-content">
+        <!-- ฟีเจอร์รายห้อง (feature toggles) -->
+        <div id="super-admin-permissions" class="admin-card hidden">
+          <div class="admin-card-head">
+            <div>
+              <div class="admin-page-title" id="super-admin-room-name"></div>
+              <div class="super-admin-subtitle">เปิด/ปิดฟีเจอร์ของห้องนี้ — ล็อกเป็น admin-only ได้ (ล็อกแล้ว PO ของห้องแก้ไม่ได้)</div>
+            </div>
+          </div>
           <div class="toggle-group" id="super-admin-toggles">
             <!-- Permission toggles rendered by JS -->
           </div>
         </div>
-      </div>
 
-      <!-- Super admin tab Member — จัดการรายชื่อสมาชิกถาวร + สิทธิ์ (permission) -->
-      <div id="member-manage-page" class="member-manage-page hidden">
-        <div class="super-admin-header">
-          <span class="super-admin-title">👥 Member</span>
-          <span class="super-admin-subtitle">รายชื่อที่แสดงใน comment ClickUp + ห้อง Wheel — ข้อมูลถาวร ไม่หายเวลาเคลียร์ข้อมูลทั้งหมด</span>
-        </div>
-        <!-- Sub-navigation: Members / Role Templates / Audit Logs (rendered by JS) -->
-        <div id="member-sub-tabs" class="member-sub-tabs"></div>
-        <!-- Pane: Members (รายชื่อ + จัดการสิทธิ์รายคน) -->
-        <div id="member-pane-members">
-          <div class="member-toolbar">
-            <input type="text" id="member-search" class="super-admin-input" placeholder="ค้นหาชื่อ..." autocomplete="off">
-            <select id="member-filter" class="super-admin-input" aria-label="กรองสมาชิกตามสิทธิ์">
-              <option value="all">ทั้งหมด</option>
-              <option value="default">สิทธิ์ default (ตาม role)</option>
-              <option value="custom-access">มี Access Role พิเศษ</option>
-              <option value="has-overrides">มี Override</option>
-            </select>
-            <button type="button" id="btn-deputy-migration" class="btn btn-perm-reset">🔄 Deputy Migration</button>
+        <!-- 👥 สมาชิก — ตารางเดียว + ฟิลเตอร์ + ปุ่ม ⋮ รายแถว -->
+        <div id="member-manage-page" class="admin-page hidden">
+          <div class="admin-card">
+            <div class="admin-card-head">
+              <div>
+                <div class="admin-page-title">👥 สมาชิก</div>
+                <div class="super-admin-subtitle">รายชื่อแสดงใน comment ClickUp + ห้อง Wheel — ข้อมูลถาวร ไม่หายเวลาเคลียร์ข้อมูลทั้งหมด</div>
+              </div>
+            </div>
+            <!-- Sub-navigation: Members / Role Templates / Audit Logs (rendered by JS) -->
+            <div id="member-sub-tabs" class="member-sub-tabs"></div>
+            <!-- Pane: Members (ตาราง + จัดการสิทธิ์รายคน) -->
+            <div id="member-pane-members">
+              <div class="member-toolbar">
+                <input type="text" id="member-search" class="super-admin-input" placeholder="🔍 ค้นหาชื่อ..." autocomplete="off">
+                <select id="member-role-filter" class="super-admin-input" aria-label="กรองตาม role">
+                  <option value="all">ทุก Role</option>
+                  <option value="po">📋 PO</option>
+                  <option value="dev">👨‍💻 Dev</option>
+                  <option value="qa">🐛 QA</option>
+                  <option value="ux">🎨 UX/UI</option>
+                  <option value="mk">🐵 Monkey King</option>
+                  <option value="team">🏷️ Team</option>
+                </select>
+                <select id="member-filter" class="super-admin-input" aria-label="กรองสมาชิกตามสิทธิ์">
+                  <option value="all">ทุกสิทธิ์</option>
+                  <option value="default">สิทธิ์ default (ตาม role)</option>
+                  <option value="custom-access">มี Access Role พิเศษ</option>
+                  <option value="has-overrides">มี Override</option>
+                </select>
+                <button type="button" id="btn-deputy-migration" class="btn btn-perm-reset">🔄 Deputy Migration</button>
+              </div>
+              <div class="member-add-bar">
+                <input type="text" id="member-add-name" maxlength="50" autocomplete="off" placeholder="ชื่อสมาชิกใหม่...">
+                <select id="member-add-role" class="super-admin-input" aria-label="Role ของสมาชิกใหม่">
+                  <option value="po">📋 PO</option>
+                  <option value="dev" selected>👨‍💻 Dev</option>
+                  <option value="qa">🐛 QA</option>
+                  <option value="ux">🎨 UX/UI</option>
+                  <option value="mk">🐵 Monkey King</option>
+                  <option value="team">🏷️ Team</option>
+                </select>
+                <button type="button" id="member-add-btn" class="btn btn-primary">+ เพิ่มสมาชิก</button>
+              </div>
+              <div class="admin-table-wrap">
+                <table class="admin-table" id="member-table">
+                  <thead>
+                    <tr><th>ชื่อ</th><th>Role</th><th>สิทธิ์</th><th class="th-actions"></th></tr>
+                  </thead>
+                  <tbody id="member-table-body"><!-- rendered by JS --></tbody>
+                </table>
+              </div>
+            </div>
+            <!-- Pane: Role Templates (matrix PO/Dev/QA/UX) — rendered by JS -->
+            <div id="member-pane-templates" class="hidden"></div>
+            <!-- Pane: Audit Logs — rendered by JS (Round 2) -->
+            <div id="member-pane-audit" class="hidden"></div>
           </div>
-          <div id="member-columns" class="member-columns"></div>
         </div>
-        <!-- Pane: Role Templates (matrix PO/Dev/QA/UX) — rendered by JS -->
-        <div id="member-pane-templates" class="hidden"></div>
-        <!-- Pane: Audit Logs — rendered by JS (Round 2) -->
-        <div id="member-pane-audit" class="hidden"></div>
-      </div>
 
-      <!-- Super admin tab ห้อง — เพิ่ม/ลบห้องแบบกำหนดเอง (ใช้ได้ทันที ไม่ต้อง deploy) -->
-      <div id="room-manage-page" class="member-manage-page hidden">
-        <div class="super-admin-header">
-          <span class="super-admin-title">🏢 จัดการห้อง</span>
-          <span class="super-admin-subtitle">เพิ่มห้องใหม่ใช้ได้ทันที — โผล่ใน dropdown หน้าแรก + ตั้ง feature/สิทธิ์รายห้องได้เหมือนห้องเดิม</span>
-        </div>
-        <div class="member-col" style="max-width:560px">
-          <div class="member-col-header">เพิ่มห้องใหม่</div>
-          <div class="room-add-form">
-            <input type="text" id="room-code-input" maxlength="20" autocomplete="off" placeholder="รหัสห้อง (อักษร/ตัวเลข _ - เช่น Sprint2)" title="ใช้เป็น URL ?room=... และรหัสในระบบ — แก้ทีหลังไม่ได้">
-            <input type="text" id="room-label-input" maxlength="30" autocomplete="off" placeholder="ชื่อแสดง (เช่น 🚀 Sprint 2)">
-            <label class="room-require-label" title="เหมือนห้อง poker squad — บังคับเลือกชื่อสมาชิกตอน join จึงใช้ระบบสิทธิ์/ClickUp ได้เต็มรูปแบบ">
-              <input type="checkbox" id="room-require-member"> บังคับเลือกชื่อสมาชิก
-            </label>
-            <button type="button" id="room-add-btn" class="btn btn-primary">+ เพิ่มห้อง</button>
+        <!-- 🏢 ห้อง — เพิ่ม/ลบห้องแบบกำหนดเอง -->
+        <div id="room-manage-page" class="admin-page hidden">
+          <div class="admin-card">
+            <div class="admin-card-head">
+              <div>
+                <div class="admin-page-title">🏢 ห้อง</div>
+                <div class="super-admin-subtitle">เพิ่มห้องใหม่ใช้ได้ทันที ไม่ต้อง deploy — โผล่ใน dropdown หน้าแรก + ตั้ง feature/สิทธิ์รายห้องได้เหมือนห้องเดิม</div>
+              </div>
+            </div>
+            <div class="room-add-form">
+              <input type="text" id="room-code-input" maxlength="20" autocomplete="off" placeholder="รหัสห้อง (อักษร/ตัวเลข _ - เช่น Sprint2)" title="ใช้เป็น URL ?room=... และรหัสในระบบ — แก้ทีหลังไม่ได้">
+              <input type="text" id="room-label-input" maxlength="30" autocomplete="off" placeholder="ชื่อแสดง (เช่น 🚀 Sprint 2)">
+              <label class="room-require-label" title="เหมือนห้อง poker squad — บังคับเลือกชื่อสมาชิกตอน join จึงใช้ระบบสิทธิ์/ClickUp ได้เต็มรูปแบบ">
+                <input type="checkbox" id="room-require-member"> บังคับเลือกชื่อสมาชิก
+              </label>
+              <button type="button" id="room-add-btn" class="btn btn-primary">+ เพิ่มห้อง</button>
+            </div>
+            <small class="form-hint">ถ้าไม่ติ๊ก "บังคับเลือกชื่อสมาชิก" ห้องจะใช้ฟอร์มเดิมแบบ TQM (พิมพ์ชื่อเอง ไม่ผูกสิทธิ์รายคน)</small>
+            <div class="admin-table-wrap" style="margin-top:14px">
+              <table class="admin-table" id="room-table">
+                <thead>
+                  <tr><th>ห้อง</th><th>รหัส</th><th>ประเภท</th><th class="th-actions"></th></tr>
+                </thead>
+                <tbody id="room-table-body"><!-- rendered by JS --></tbody>
+              </table>
+            </div>
           </div>
-          <small class="form-hint">ถ้าไม่ติ๊ก "บังคับเลือกชื่อสมาชิก" ห้องจะใช้ฟอร์มเดิมแบบ TQM (พิมพ์ชื่อเอง ไม่ผูกสิทธิ์รายคน)</small>
         </div>
-        <div id="room-list" style="margin-top:14px"></div>
-      </div>
+        <!-- ⚙️ การตั้งค่าระบบ — ย้ายจาก settings modal (super admin only) -->
+        <div id="settings-manage-page" class="admin-page hidden">
+          <div class="admin-card">
+            <div class="admin-card-head">
+              <div>
+                <div class="admin-page-title">⚙️ การตั้งค่าระบบ</div>
+                <div class="super-admin-subtitle">การตั้งค่าระดับระบบที่ทุกห้องใช้ร่วมกัน — การ์ดโป๊กเกอร์ · เวลาล้างข้อมูลอัตโนมัติ · รายงาน Database</div>
+              </div>
+            </div>
+            <div id="super-admin-settings" class="admin-settings">
+
+            <div class="settings-divider"></div>
+            <button id="btn-db-report-toggle" class="collapsible-toggle" type="button">
+              <span>📊 การใช้งาน Database</span>
+              <span class="collapsible-arrow"></span>
+            </button>
+            <div id="db-report-collapsible" class="collapsible-content hidden">
+              <div id="db-report-inline" class="db-report">
+                <small class="form-hint">กำลังโหลดข้อมูล...</small>
+              </div>
+            </div>
+
+            <div class="settings-divider"></div>
+            <div class="settings-section-title">การ์ด Poker (ทุกห้อง)</div>
+            <small class="form-hint">ปล่อย point ว่าง = ซ่อนการ์ดนั้น · บันทึกแล้วทุกห้องเห็นทันที · ต้องมี point อย่างน้อย 1 ช่อง</small>
+            <div id="poker-cards-config" class="pc-config">
+              <div class="pc-row">
+                <div class="pc-slot"><input type="number" class="pc-point" min="0" step="0.1" inputmode="decimal" placeholder="point"><input type="text" class="pc-desc" maxlength="20" placeholder="คำอธิบาย"></div>
+                <div class="pc-slot"><input type="number" class="pc-point" min="0" step="0.1" inputmode="decimal" placeholder="point"><input type="text" class="pc-desc" maxlength="20" placeholder="คำอธิบาย"></div>
+                <div class="pc-slot"><input type="number" class="pc-point" min="0" step="0.1" inputmode="decimal" placeholder="point"><input type="text" class="pc-desc" maxlength="20" placeholder="คำอธิบาย"></div>
+                <div class="pc-slot"><input type="number" class="pc-point" min="0" step="0.1" inputmode="decimal" placeholder="point"><input type="text" class="pc-desc" maxlength="20" placeholder="คำอธิบาย"></div>
+                <div class="pc-slot"><input type="number" class="pc-point" min="0" step="0.1" inputmode="decimal" placeholder="point"><input type="text" class="pc-desc" maxlength="20" placeholder="คำอธิบาย"></div>
+              </div>
+              <div class="pc-row">
+                <div class="pc-slot"><input type="number" class="pc-point" min="0" step="0.1" inputmode="decimal" placeholder="point"><input type="text" class="pc-desc" maxlength="20" placeholder="คำอธิบาย"></div>
+                <div class="pc-slot"><input type="number" class="pc-point" min="0" step="0.1" inputmode="decimal" placeholder="point"><input type="text" class="pc-desc" maxlength="20" placeholder="คำอธิบาย"></div>
+                <div class="pc-slot"><input type="number" class="pc-point" min="0" step="0.1" inputmode="decimal" placeholder="point"><input type="text" class="pc-desc" maxlength="20" placeholder="คำอธิบาย"></div>
+                <div class="pc-slot"><input type="number" class="pc-point" min="0" step="0.1" inputmode="decimal" placeholder="point"><input type="text" class="pc-desc" maxlength="20" placeholder="คำอธิบาย"></div>
+                <div class="pc-slot"><input type="number" class="pc-point" min="0" step="0.1" inputmode="decimal" placeholder="point"><input type="text" class="pc-desc" maxlength="20" placeholder="คำอธิบาย"></div>
+              </div>
+            </div>
+            <div class="toggle-group">
+              <label class="toggle-label">
+                <input type="checkbox" id="poker-custom-enabled" aria-label="เปิด/ปิด การ์ด Custom">
+                <span class="toggle-switch" role="switch" aria-checked="false"></span>
+                <span class="toggle-text">✏️ แสดงการ์ด Custom (ให้ผู้ใช้กรอก point เอง)</span>
+              </label>
+              <input type="text" id="poker-custom-desc" class="custom-desc-input" maxlength="30" placeholder='คำอธิบายใต้การ์ด Custom (ว่าง = "Custom (Enter)")' autocomplete="off" aria-label="คำอธิบายใต้การ์ด Custom">
+            </div>
+            <button id="btn-super-admin-reset-cards" class="btn btn-secondary" style="width:100%;margin-bottom:8px">🔄 ใช้ค่า default</button>
+            <button id="btn-super-admin-save-cards" class="btn btn-primary" style="width:100%">💾 บันทึกการ์ด Poker</button>
+
+            <div class="settings-divider"></div>
+            <div class="settings-section-title">🧹 การล้างข้อมูล</div>
+            <div class="form-group">
+              <label for="cleanup-time">🕐 ตั้งเวลาเคลียร์ข้อมูลทุกห้อง</label>
+              <input type="time" id="cleanup-time" value="19:00">
+              <small class="form-hint">ทุกวันเวลาที่ตั้ง ระบบจะลบข้อความแชทและข้อมูลชั่วคราวทั้งหมด</small>
+            </div>
+
+            <button id="btn-super-admin-save-cleanup" class="btn btn-primary" style="width:100%">💾 บันทึกเวลาเคลียร์ข้อมูล</button>
+
+            <div class="settings-divider"></div>
+            <div class="form-group">
+              <label>🗑 เคลียร์ข้อมูลทุกห้อง</label>
+              <button id="btn-clear-all" class="btn btn-delete" style="width:100%">เคลียร์ข้อมูลทั้งหมด</button>
+              <small class="form-hint">ลบข้อมูลทุกห้อง + เตะทุกคนออกจากห้องทันที</small>
+            </div>
+            </div>
+          </div>
+        </div>
+
 
       <div id="qa-tool-page" class="qa-tool-page hidden">
         <div class="qa-tool-header">
@@ -503,6 +626,9 @@
           </ul>
         </div>
       </div>
+
+      </div><!-- /.admin-content -->
+      </div><!-- /#super-admin-panel.admin-shell -->
 
       <main class="room-content">
         <!-- Voting Status -->
@@ -825,69 +951,6 @@
             </div>
           </div>
 
-          <!-- Super Admin Section (visible only in admin room) -->
-          <div id="super-admin-settings" class="admin-settings hidden">
-            <div class="settings-divider"></div>
-            <div class="settings-section-title">🛡️ Super Admin</div>
-
-            <div class="settings-divider"></div>
-            <button id="btn-db-report-toggle" class="collapsible-toggle" type="button">
-              <span>📊 การใช้งาน Database</span>
-              <span class="collapsible-arrow"></span>
-            </button>
-            <div id="db-report-collapsible" class="collapsible-content hidden">
-              <div id="db-report-inline" class="db-report">
-                <small class="form-hint">กำลังโหลดข้อมูล...</small>
-              </div>
-            </div>
-
-            <div class="settings-divider"></div>
-            <div class="settings-section-title">การ์ด Poker (ทุกห้อง)</div>
-            <small class="form-hint">ปล่อย point ว่าง = ซ่อนการ์ดนั้น · บันทึกแล้วทุกห้องเห็นทันที · ต้องมี point อย่างน้อย 1 ช่อง</small>
-            <div id="poker-cards-config" class="pc-config">
-              <div class="pc-row">
-                <div class="pc-slot"><input type="number" class="pc-point" min="0" step="0.1" inputmode="decimal" placeholder="point"><input type="text" class="pc-desc" maxlength="20" placeholder="คำอธิบาย"></div>
-                <div class="pc-slot"><input type="number" class="pc-point" min="0" step="0.1" inputmode="decimal" placeholder="point"><input type="text" class="pc-desc" maxlength="20" placeholder="คำอธิบาย"></div>
-                <div class="pc-slot"><input type="number" class="pc-point" min="0" step="0.1" inputmode="decimal" placeholder="point"><input type="text" class="pc-desc" maxlength="20" placeholder="คำอธิบาย"></div>
-                <div class="pc-slot"><input type="number" class="pc-point" min="0" step="0.1" inputmode="decimal" placeholder="point"><input type="text" class="pc-desc" maxlength="20" placeholder="คำอธิบาย"></div>
-                <div class="pc-slot"><input type="number" class="pc-point" min="0" step="0.1" inputmode="decimal" placeholder="point"><input type="text" class="pc-desc" maxlength="20" placeholder="คำอธิบาย"></div>
-              </div>
-              <div class="pc-row">
-                <div class="pc-slot"><input type="number" class="pc-point" min="0" step="0.1" inputmode="decimal" placeholder="point"><input type="text" class="pc-desc" maxlength="20" placeholder="คำอธิบาย"></div>
-                <div class="pc-slot"><input type="number" class="pc-point" min="0" step="0.1" inputmode="decimal" placeholder="point"><input type="text" class="pc-desc" maxlength="20" placeholder="คำอธิบาย"></div>
-                <div class="pc-slot"><input type="number" class="pc-point" min="0" step="0.1" inputmode="decimal" placeholder="point"><input type="text" class="pc-desc" maxlength="20" placeholder="คำอธิบาย"></div>
-                <div class="pc-slot"><input type="number" class="pc-point" min="0" step="0.1" inputmode="decimal" placeholder="point"><input type="text" class="pc-desc" maxlength="20" placeholder="คำอธิบาย"></div>
-                <div class="pc-slot"><input type="number" class="pc-point" min="0" step="0.1" inputmode="decimal" placeholder="point"><input type="text" class="pc-desc" maxlength="20" placeholder="คำอธิบาย"></div>
-              </div>
-            </div>
-            <div class="toggle-group">
-              <label class="toggle-label">
-                <input type="checkbox" id="poker-custom-enabled" aria-label="เปิด/ปิด การ์ด Custom">
-                <span class="toggle-switch" role="switch" aria-checked="false"></span>
-                <span class="toggle-text">✏️ แสดงการ์ด Custom (ให้ผู้ใช้กรอก point เอง)</span>
-              </label>
-              <input type="text" id="poker-custom-desc" class="custom-desc-input" maxlength="30" placeholder='คำอธิบายใต้การ์ด Custom (ว่าง = "Custom (Enter)")' autocomplete="off" aria-label="คำอธิบายใต้การ์ด Custom">
-            </div>
-            <button id="btn-super-admin-reset-cards" class="btn btn-secondary" style="width:100%;margin-bottom:8px">🔄 ใช้ค่า default</button>
-            <button id="btn-super-admin-save-cards" class="btn btn-primary" style="width:100%">💾 บันทึกการ์ด Poker</button>
-
-            <div class="settings-divider"></div>
-            <div class="settings-section-title">🧹 การล้างข้อมูล</div>
-            <div class="form-group">
-              <label for="cleanup-time">🕐 ตั้งเวลาเคลียร์ข้อมูลทุกห้อง</label>
-              <input type="time" id="cleanup-time" value="19:00">
-              <small class="form-hint">ทุกวันเวลาที่ตั้ง ระบบจะลบข้อความแชทและข้อมูลชั่วคราวทั้งหมด</small>
-            </div>
-
-            <button id="btn-super-admin-save-cleanup" class="btn btn-primary" style="width:100%">💾 บันทึกเวลาเคลียร์ข้อมูล</button>
-
-            <div class="settings-divider"></div>
-            <div class="form-group">
-              <label>🗑 เคลียร์ข้อมูลทุกห้อง</label>
-              <button id="btn-clear-all" class="btn btn-delete" style="width:100%">เคลียร์ข้อมูลทั้งหมด</button>
-              <small class="form-hint">ลบข้อมูลทุกห้อง + เตะทุกคนออกจากห้องทันที</small>
-            </div>
-          </div>
 
           <button id="btn-settings-save" class="btn btn-primary" style="width:100%">Save</button>
           <a href="https://github.com/gitsittikorn/scrum-poker/blob/main/README.md" target="_blank" class="settings-link">📖 ดูคู่มือการใช้งาน</a>
