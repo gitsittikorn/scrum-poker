@@ -486,7 +486,11 @@ function buildMemberRow(id: string, name: string, member: Member, role: string):
     };
     input.addEventListener("blur", save);
     input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") save();
+      // Enter = ยืนยันผ่านการ blur — ให้ blur handler เป็นคน save เพื่อให้ focus
+      // ออกจาก input "ก่อน" การเขียน DB เริ่ม (RTDB local echo ยิง listener ทันที
+      // ที่ update() ถูกเรียก — ถ้ายัง focus อยู่จะโดน guard กัน re-render ทำล้าย
+      // input แล้วแถวชื่อเก่าค้างไปจนกว่าจะมี event อื่น — bug เดิมของหน้านี้)
+      if (e.key === "Enter") input.blur();
       if (e.key === "Escape") {
         done = true;
         renderMemberColumns();

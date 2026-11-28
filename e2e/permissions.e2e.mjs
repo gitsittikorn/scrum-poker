@@ -146,12 +146,24 @@ async function waitBtn(page, selector, visible, timeout = 20000) {
   let admin = null;
   let members = [];
 
+  /** ปิด confirm modal ค้าง (กด cancel — ไม่กระตุ้น onConfirm) กันบังคลิกถัดไป */
+  const dismissConfirmIfAny = async (page) => {
+    for (let i = 0; i < 3; i++) {
+      const cancel = page.locator("#confirm-modal .btn-confirm-cancel");
+      if (!(await cancel.isVisible({ timeout: 1200 }).catch(() => false))) return;
+      await cancel.click().catch(() => {});
+      await page.waitForTimeout(300);
+    }
+  };
+
   const cleanup = async () => {
     // best-effort: ปิด modal/ลบสมาชิกที่สร้าง (profile ถูกลบตาม admin.ts) + restore template
     try {
       if (admin?.page) {
+        await dismissConfirmIfAny(admin.page);
         const modal = await admin.page.$("#permission-modal");
         if (modal) await closePermModal(admin);
+        await dismissConfirmIfAny(admin.page);
         await admin.page.click('.member-sub-tab[data-subtab="templates"]').catch(() => {});
         const restore = admin.page.locator(".perm-templates-footer .btn-perm-reset");
         if (await restore.isVisible({ timeout: 4000 }).catch(() => false)) {
@@ -161,6 +173,9 @@ async function waitBtn(page, selector, visible, timeout = 20000) {
           const save = admin.page.locator(".perm-templates-footer .btn-primary");
           if (await save.isVisible({ timeout: 3000 }).catch(() => false)) await save.click().catch(() => {});
         }
+        // ⚠️ สลับกลับ members pane ก่อนลบ — row ใน pane ที่ซ่อนอยู่ isVisible=false
+        // แล้ว cleanup จะข้ามการลบแบบเงียบ ๆ (เคยทำให้ข้อมูลทดสอบหลงเหลือ)
+        await admin.page.click('.member-sub-tab[data-subtab="members"]').catch(() => {});
         for (const name of members) {
           const row = admin.page.locator(".member-row", { hasText: name }).first();
           if (await row.isVisible({ timeout: 3000 }).catch(() => false)) {
@@ -193,7 +208,8 @@ async function waitBtn(page, selector, visible, timeout = 20000) {
     ok("dev default: ใช้ chat ได้");
 
     step("S02+S08 Grant Global Access Role = PO (ระหว่าง dev อยู่ในห้อง) — real-time");
-    await openPermModal(admin, M_DEV);
+    // ⚠️ grant ให้ M_PLAIN — คนที่กำลังอยู่ในห้อง (M_DEV ยังไม่ได้ join ในตอนนี้)
+    await openPermModal(admin, M_PLAIN);
     await setGlobalAccessRole(admin, "po");
     await savePermModal(admin);
     await closePermModal(admin);
@@ -203,7 +219,22 @@ async function waitBtn(page, selector, visible, timeout = 20000) {
     ok("grant PO กลางห้อง → เห็น Reveal/Reset ทันที (ไม่ refresh)");
 
     step("S03 Dev ที่ใช้ PO access ยังโหวตในฐานะ Dev ได้");
+    // ห้องยังไม่มี task → taskGate ล็อกการ์ดอยู่ (behavior เดิม) — เปิด
+    // "Groom ไม่มี Task" ผ่าน UI จริงของ plain (มีสิทธิ์ grooming_no_need_task
+    // ผ่าน access PO = ทดสอบ checkbox ตาม permission ไปในตัว)
+    await plain.page.locator("#no-need-toggles").waitFor({ state: "visible", timeout: 15000 });
+    const noNeedTaskBox = plain.page.locator("#no-need-task");
+    if (!(await noNeedTaskBox.isChecked())) {
+      await noNeedTaskBox.click();
+    }
+    // รอ room tick sync → การ์ดปลดล็อก
+    await plain.page.waitForFunction(() => {
+      const card = document.querySelector(".poker-card:not(.custom-card)");
+      return !!card && !card.classList.contains("disabled");
+    }, null, { timeout: 15000 });
+    ok("เปิด Groom ไม่มี Task ผ่าน UI ได้ (สิทธิ์ grooming ตาม access PO)");
     const firstCard = plain.page.locator(".poker-card:not(.custom-card)").first();
+    await firstCard.scrollIntoViewIfNeeded();
     await firstCard.click({ timeout: 10000 });
     await plain.page.waitForFunction(() => {
       const card = document.querySelector(".poker-card.selected");
@@ -214,8 +245,12 @@ async function waitBtn(page, selector, visible, timeout = 20000) {
     else fail("โหวตแล้วแต่การ์ดสมาชิกไม่ติด .voted");
 
     step("S09 Revoke (ล้าง override กลับ default) กลางห้อง → ปุ่มหาย real-time");
-    await openPermModal(admin, M_DEV);
-    await admin.page.locator(".btn-perm-reset").first().click(); // ล้าง override รวม
+    await openPermModal(admin, M_PLAIN);
+    // ⚠️ scope ใน modal — .btn-perm-reset ชนกับปุ่ม Deputy Migration ใน toolbar
+    await admin.page
+      .locator("#permission-modal .perm-pane:not(.hidden) .btn-perm-reset")
+      .first()
+      .click(); // ล้าง override รวม
     const confirm1 = admin.page.locator("#confirm-modal .btn-confirm-danger");
     await confirm1.waitFor({ timeout: 5000 });
     await confirm1.click();
@@ -274,10 +309,19 @@ async function waitBtn(page, selector, visible, timeout = 20000) {
 
     step("S10 เปลี่ยนชื่อสมาชิก → permission ไม่หาย (ผูก member id)");
     const RENAMED = `E2EPerm Renamed ${uniq}`;
-    const row = admin.page.locator(".member-row", { hasText: M_PLAIN }).first();
-    await row.locator(".member-row-btn.edit").click();
-    await row.locator(".member-row-input").fill(RENAMED);
-    await row.locator(".member-row-input").press("Enter");
+    // ⚠️ หลังกด edit ชื่อกลายเป็น <input> (value ไม่นับเป็น textContent) —
+    // hasText:M_PLAIN เลย match แถวไม่ได้อีก ต้องจับ input ตรง ๆ
+    await admin.page
+      .locator(".member-row", { hasText: M_PLAIN })
+      .first()
+      .locator(".member-row-btn.edit")
+      .click();
+    const editInput = admin.page.locator(".member-col--dev .member-row-input").first();
+    await editInput.fill(RENAMED);
+    await editInput.press("Enter");
+    // renderMemberColumns มี guard กันทำล้าย input ที่กำลัง focus — ต้อง blur ก่อน
+    // ถึงจะ re-render แถวชื่อใหม่ (พฤติกรรมเดียวกับผู้ใช้จริงที่คลิกที่อื่น)
+    await admin.page.keyboard.press("Tab");
     await admin.page.locator(".member-row", { hasText: RENAMED }).first().waitFor({ timeout: 15000 });
     members = [M_DEV, RENAMED, M_QA];
     await waitBtn(plain.page, "#btn-reveal", true, 10000);
@@ -285,7 +329,8 @@ async function waitBtn(page, selector, visible, timeout = 20000) {
 
     step("S15 แก้ Role Template → inherit ได้ค่าใหม่ · override คงเดิม");
     await admin.page.click('.member-sub-tab[data-subtab="templates"]');
-    const search = admin.page.locator(".member-toolbar input");
+    // ⚠️ จำกัด scope ที่ pane templates — members pane (ซ่อนอยู่) มี search box ชื่อ class เดียวกัน
+    const search = admin.page.locator("#member-pane-templates .member-toolbar input");
     await search.fill("reveal");
     const devCell = admin.page.locator(
       '.perm-matrix-row:not(.perm-matrix-head) .perm-toggle[aria-label*="Reveal ผลโหวต / 👨‍💻 Dev"]',
@@ -325,8 +370,8 @@ async function waitBtn(page, selector, visible, timeout = 20000) {
     await savePermModal(admin);
     await closePermModal(admin);
     // plain (ผูก M_PLAIN ที่ถูกลบ) ล้างห้องผ่านปุ่มล้างห้องไม่ได้ (ไม่มีสิทธิ์แล้ว) — ใช้ admin ไม่ได้เพราะอยู่ห้อง admin
-    // → ใช้วิธีตรง: join M_DEV ใหม่เป็น PO แล้วล้างห้อง
-    const poCtx = await joinAs(browser, { name: "Temp PO", role: "po", room: ROOM, realName: M_DEV });
+    // → join M_DEV ในฐานะ dev (ได้สิทธิ์ room_delete ผ่าน accessRole PO) แล้วล้างห้อง
+    const poCtx = await joinAs(browser, { name: "Temp Dev PO", role: "dev", room: ROOM, realName: M_DEV });
     const delBtn = poCtx.page.locator("#btn-delete-room");
     await delBtn.waitFor({ timeout: 10000 });
     await delBtn.click();

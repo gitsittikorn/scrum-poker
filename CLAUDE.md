@@ -45,7 +45,7 @@
 - `pnpm test:e2e` — Playwright E2E ฟีเจอร์ห้อง (ต้องรัน dev server :5173 ก่อน — ใช้ห้อง Cold)
 - `pnpm test:e2e:save` — Playwright E2E บันทึก ClickUp ครบวงจร (ต้องมี dev server + backend :3000 + token; สร้างการ์ด `[E2E-TEST]` ใน Kitsune Sprint แล้วลบคืนตอนจบ)
 - `pnpm test:e2e:noneedtest` — Playwright E2E No Need Test (tag + comment format + ไม่แตะ QA field; self-cleaning เหมือนชุด save)
-- `pnpm test:e2e:perms` — Playwright E2E ระบบสิทธิ์ ⚠️ เขียน `admin/memberPermissions` จริง — รันหลังอนุมัติเจ้าของเท่านั้น
+- `pnpm test:e2e:perms` — Playwright E2E ระบบสิทธิ์ (✅ รันผ่าน 2026-11-28 · เขียน `admin/memberPermissions` จริงในห้องทดสอบ + self-cleaning · ถ้า port 5173 ถูกยึด: รัน dev ที่ 5174 แล้วส่ง `E2E_BASE_URL=http://localhost:5174`)
 - `firebase deploy` — deploy to Firebase Hosting (prod)
 
 ## Backend (ClickUp proxy — backend/)

@@ -269,8 +269,11 @@ export async function saveMemberProfile(
   });
 
   if (!tx.committed) throw new PermissionConflictError();
-  const newProfile = sanitizeMemberProfile(tx.snapshot.val());
-  const updatedAt = newProfile?.updatedAt ?? null;
+  // ⚠️ committed snapshot อาจยังให้ serverTimestamp เป็น sentinel (ไม่ใช่ number)
+  // — re-fetch updatedAt จาก server ตรง ๆ ไม่งั้น expected กลายเป็น null แล้ว
+  // save รอบถัดไปบน modal เดิมชน guard กลายเป็น conflict ลม ๆ (เจอจริงตอน E2E)
+  const fresh = await get(ref(db, `${MEMBER_PERMISSIONS_PATH}/${memberId}/updatedAt`));
+  const updatedAt = fresh.exists() && typeof fresh.val() === "number" ? (fresh.val() as number) : null;
 
   // audit (Round 2 UI อ่านคืน) — append เฉพาะ changes จริง ๆ พร้อม changeSetId เดียวกัน
   if (changes.length > 0) {
@@ -463,8 +466,10 @@ export async function saveRoleTemplates(
   });
 
   if (!tx.committed) throw new PermissionConflictError();
-  const newVal = (tx.snapshot.val() as Record<string, unknown>) ?? {};
-  const updatedAt = typeof newVal._updatedAt === "number" ? newVal._updatedAt : null;
+  // re-fetch _updatedAt จริงจาก server — เหตุผลเดียวกับ saveMemberProfile
+  // (committed snapshot อาจคืน sentinel ของ serverTimestamp ทำให้ expected เพี้ยน)
+  const fresh = await get(ref(db, `${ROLE_TEMPLATES_PATH}/_updatedAt`));
+  const updatedAt = fresh.exists() && typeof fresh.val() === "number" ? (fresh.val() as number) : null;
 
   await appendAuditLogs(
     changes.map((c) => ({

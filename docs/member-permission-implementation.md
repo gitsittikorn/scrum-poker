@@ -158,7 +158,7 @@ rooms/{roomId}/users/{uid}/memberId               # เพิ่ม field (addit
 | Unit+Integration+DOM | `npx vitest run` (pnpm test) | ✅ 227/227 (baseline 146 + ใหม่ 81) |
 | Build | `pnpm build` | ✅ ผ่าน (chunk-size warning เดิม) |
 | Backend | `cd backend && npm test` | ✅ 23/23 (เดิม 13 + permission 10) |
-| Playwright E2E (perms) | `pnpm test:e2e:perms` | ⚠️ **Not Run** — spec พร้อม (`e2e/permissions.e2e.mjs`) แต่เขียน production Firebase จริง ต้องขออนุมัติเจ้าของก่อนรัน |
+| Playwright E2E (perms) | `E2E_BASE_URL=http://localhost:5174 pnpm test:e2e:perms` | ✅ **ALL PASS — 18 assertions / 12 scenarios** (เจ้าของอนุมัติรัน localhost เมื่อ 2026-11-28 · ใช้ห้อง ColdJiab+Cold · self-cleaning ครบ — ตรวจ DB หลังรันสะอาด) |
 
 ## 9. Bugs Found & Fixed
 
@@ -168,6 +168,8 @@ rooms/{roomId}/users/{uid}/memberId               # เพิ่ม field (addit
 4. **app.js TDZ** (R2): mount auth middleware ก่อน `const app = express()` → backend พังหมด → ย้ายหลัง app สร้าง (จับได้จาก backend test)
 5. **fixture รั่วข้ามเคสใน backend test** (R2): rtdbResponses ไม่ถูก reset ระหว่างเคส → เคลียร์ใน startServers
 6. **firebase mock ไม่มี `auth` export** (R2): api() ใหม่เรียก getIdToken ทำ noNeedCheckboxes test พัง → เพิ่ม auth ใน mock
+7. **Enter แก้ชื่อสมาชิกแล้วแถวไม่ re-render** (พบจาก E2E — bug เดิมของหน้า Member): RTDB local echo ยิง listener ทันทีที่ `update()` ถูกเรียก ขณะ input ยัง focus → โดน guard "กัน re-render ทำล้าย input" แล้วแถวชื่อเก่าค้างจนกว่าจะมี event อื่น → แก้: Enter = `input.blur()` ให้ blur handler เป็นคน save (path เดียวกับ click-away ที่ถูกอยู่แล้ว) — `admin.ts`
+8. **serverTimestamp sentinel ใน committed snapshot** (พบจาก E2E): `runTransaction` commit แล้ว snapshot ให้ `_updatedAt` เป็น sentinel ไม่ใช่ number → expectedUpdatedAt กลายเป็น null → save รอบถัดไปบน modal/pane เดิมชน guard กลายเป็น conflict ลม ๆ → แก้: หลัง commit re-fetch updatedAt จริงจาก server (`store.ts` ทั้ง saveMemberProfile + saveRoleTemplates)
 
 ## 10. ROUND 2 สิ่งที่ทำเพิ่ม (สรุปการเชื่อม)
 
@@ -186,7 +188,7 @@ rooms/{roomId}/users/{uid}/memberId               # เพิ่ม field (addit
 - **Backend**: ตรวจได้ถึงระดับ "token ถูกต้อง + เป็นสมาชิกของห้อง" เท่านั้น (ยังไม่ resolve per-key ฝั่ง server) — ต้องใช้ firebase-admin + rules ในอนาคต (เตรียมทางไว้ที่ `req.permissionSession`)
 - **chat_read deny = UI restriction** เท่านั้น (ข้อมูลยังส่งถึงเครื่องผ่าน listener ที่ต่ออยู่ — ไม่ใช่ confidentiality)
 - Audit log เขียนจาก client (integrity ขึ้นกับ client) — แจ้ง error ถ้าเขียนไม่ได้
-- E2E ชุด permissions ยังไม่ได้รัน (ต้องอนุมัติก่อน — เขียน production Firebase)
+- E2E รันผ่านบน dev server localhost (เขียน Firebase จริงของโปรเจกต์ในห้องทดสอบ ColdJiab/Cold + ล้างตัวเองครบ — ตรวจ DB หลังรันแล้ว) · หมายเหตุ: เครื่องนี้ port 5173 อาจถูกโปรเจกต์อื่นยึด — รัน dev ที่ 5174 แล้วส่ง `E2E_BASE_URL`
 - `clickup_view_history` ยังเปิดให้ทุกคนเข้าเงื่อนไข open modal ได้ (deny จะกันตรง handler/ปุ่ม reuse)
 
 ## 12. Round 2 Integration Points (ระดับฟังก์ชัน)
