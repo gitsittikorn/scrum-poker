@@ -15,3 +15,7 @@ backend/serviceAccountKey.json
 
 # Claude Code — เครื่อง local เท่านั้น (machine-local permissions)
 .claude/settings.local.json 
+# Backend env ของ Cloud Function (มี token) — .env.<projectId> ใช้ตอน deploy ฟังก์ชัน
+# ยกเว้นไฟล์ตัวอย่างที่ตั้งใจ commit
+backend/.env.*
+!backend/.env.example
