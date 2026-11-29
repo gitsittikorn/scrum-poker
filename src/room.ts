@@ -2,7 +2,7 @@ import { destroySuperAdminPanel, initSuperAdminPanel } from "./admin";
 import { destroyChat, initChat, sendSystemMessage, syncChatInputState } from "./chat";
 import { AUTO_UNLOCK_SECONDS, FEATURES } from "./config";
 import { APP_VERSION, SUPER_ADMIN_NAME } from "./constants";
-import { isRealNameRoom, isRoomLocked } from "./customRooms";
+import { isRealNameRoom, isRoomLocked, isRoomHidden } from "./customRooms";
 import { noNeedTaskCheckbox, realnameSelect, roleSelect, roomCodeDisplay, roomSelect, userBadge } from "./dom";
 import {
   db,
@@ -119,11 +119,25 @@ async function doJoinRoom(): Promise<void> {
     roomSelect.focus();
     return;
   }
+  // 🚫 ห้องเดิมที่ถูกซ่อน (ลบ) จากระบบ — บล็อคการ join เหมือนกัน
+  if (isRoomHidden(roomCode)) {
+    showToast(`🚫 ห้องนี้ถูกลบออกจากระบบแล้ว`);
+    roomSelect.focus();
+    return;
+  }
   // cache อาจยังไม่โหลด (listener race) — เช็คตรงจาก DB อีกชั้นกันพลาด
   try {
-    const lockSnap = await get(ref(db, `settings/roomLocks/${roomCode}`));
+    const [lockSnap, cfgSnap] = await Promise.all([
+      get(ref(db, `settings/roomLocks/${roomCode}`)),
+      get(ref(db, `settings/customRooms/${roomCode}`)),
+    ]);
     if (lockSnap.val() === true) {
       showToast(`🔒 ห้องนี้ถูกล็อกชั่วคราว — ติดต่อ admin เพื่อปลดล็อค`);
+      roomSelect.focus();
+      return;
+    }
+    if (cfgSnap.val()?.deleted === true) {
+      showToast(`🚫 ห้องนี้ถูกลบออกจากระบบแล้ว`);
       roomSelect.focus();
       return;
     }

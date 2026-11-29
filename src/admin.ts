@@ -11,7 +11,7 @@ import {
   couponUatPage,
   memberManagePage,
 } from "./dom";
-import { showToast, loadSuperAdminSettingsData } from "./ui";
+import { showToast, showConfirmModal, loadSuperAdminSettingsData } from "./ui";
 import { AUTO_UNLOCK_SECONDS } from "./config";
 import { restoreQaToolHome } from "./qaTool";
 import { restoreCouponUatHome } from "./couponUat";
@@ -19,9 +19,13 @@ import { MEMBER_ROLES, ROOM_OPTIONS } from "./constants";
 import { onMembersChanged, getAllMembers, addMember, updateMemberName, deleteMember } from "./members";
 import {
   getCustomRooms,
+  effectiveManagedRooms,
+  getHiddenDefaultRooms,
   addCustomRoom,
   updateCustomRoom,
   deleteCustomRoom,
+  hideDefaultRoom,
+  restoreDefaultRoom,
   setRoomLock,
   isRoomLocked,
   saveRoomOrder,
@@ -311,12 +315,9 @@ function renderRoomTabs(): void {
   });
 }
 
-/** ห้องทั้งหมดที่ super admin คุมได้ — เดิม (ROOM_OPTIONS) + custom (real-time) */
+/** ห้องทั้งหมดที่ super admin คุมได้ — เดิม (รวม override แก้ชื่อ/ซ่อน) + custom (real-time) */
 function allManagedRooms(): { code: string; label: string }[] {
-  return [
-    ...MANAGED_ROOMS,
-    ...getCustomRooms().map((r) => ({ code: r.code, label: r.label })),
-  ];
+  return effectiveManagedRooms();
 }
 
 /** Show หน้า "การตั้งค่าระบบ" — ฟอร์มการ์ดโป๊กเกอร์/เวลาเคลียร์ข้อมูล/db report
@@ -465,19 +466,18 @@ function bindRoomForm(): void {
   roomFormBound = true;
 }
 
-/** รายการห้อง (ตาราง): ห้องเดิม (ลบไม่ได้) + ห้อง custom (ลบได้ผ่านเมนู ⋮) */
+/** รายการห้อง (ตาราง): ห้องเดิม (แก้ชื่อ/ซ่อนได้) + ห้อง custom — ทุกห้องล็อคได้ผ่าน ⋮ */
 function renderRoomManagerList(): void {
   const body = document.getElementById("room-table-body");
   if (!body) return;
   body.textContent = "";
 
-  for (const { code, label } of ROOM_OPTIONS) {
-    body.appendChild(buildRoomRow(code, label, false));
+  const customs = getCustomRooms();
+  for (const r of effectiveManagedRooms()) {
+    const rm = r.custom ? (customs.find((c) => c.code === r.code)?.requireMember ?? false) : false;
+    body.appendChild(buildRoomRow(r.code, r.label, r.custom, rm));
   }
-  for (const r of getCustomRooms()) {
-    body.appendChild(buildRoomRow(r.code, r.label, true, r.requireMember));
-  }
-  if (getCustomRooms().length === 0) {
+  if (customs.length === 0) {
     const tr = document.createElement("tr");
     const td = document.createElement("td");
     td.colSpan = 4;
@@ -485,6 +485,50 @@ function renderRoomManagerList(): void {
     td.textContent = "ยังไม่มีห้องที่เพิ่มเอง — เพิ่มได้จากฟอร์มด้านบน ใช้ได้ทันทีไม่ต้อง deploy";
     tr.appendChild(td);
     body.appendChild(tr);
+  }
+
+  // ห้องเดิมที่ถูกซ่อน — แสดงแถวกู้คืน (ไม่อยู่ในตารางหลัก)
+  const hidden = getHiddenDefaultRooms();
+  const hiddenWrap = document.getElementById("hidden-rooms-section");
+  if (hiddenWrap) {
+    hiddenWrap.classList.toggle("hidden", hidden.length === 0);
+    const hiddenBody = document.getElementById("hidden-room-table-body");
+    if (hiddenBody) {
+      hiddenBody.textContent = "";
+      for (const r of hidden) {
+        const tr = document.createElement("tr");
+        tr.className = "member-row room-manage-row";
+        tr.dataset.code = r.code;
+        const nameTd = document.createElement("td");
+        nameTd.textContent = r.label;
+        const codeTd = document.createElement("td");
+        const codeEl = document.createElement("span");
+        codeEl.className = "member-perm-chip";
+        codeEl.textContent = r.code;
+        codeTd.appendChild(codeEl);
+        const typeTd = document.createElement("td");
+        const chip = document.createElement("span");
+        chip.className = "member-perm-chip lock";
+        chip.textContent = "ซ่อนอยู่";
+        typeTd.appendChild(chip);
+        const actionsTd = document.createElement("td");
+        actionsTd.className = "td-actions";
+        actionsTd.appendChild(
+          buildKebabMenu([
+            {
+              className: "member-row-btn restore",
+              label: "♻️ กู้คืนห้อง",
+              title: "แสดงห้องนี้กลับในระบบตามเดิม",
+              onClick: () => {
+                void restoreDefaultRoom(r.code);
+              },
+            },
+          ]),
+        );
+        tr.append(nameTd, codeTd, typeTd, actionsTd);
+        hiddenBody.appendChild(tr);
+      }
+    }
   }
 }
 
@@ -558,11 +602,12 @@ function buildRoomRow(code: string, label: string, custom: boolean, requireMembe
     const chip = document.createElement("span");
     chip.className = "member-perm-chip";
     chip.textContent = "default";
-    chip.title = "ห้องเดิมของระบบ — ลบไม่ได้ (แต่ล็อคได้)";
+    chip.title = "ห้องเดิมของระบบ — แก้ชื่อ/ล็อค/ซ่อนได้ผ่านเมนู ⋮";
     typeTd.appendChild(chip);
   }
 
-  // ⋮ การกระทำ: ล็อค/ปลดล็อค (ทุกห้อง) + แก้ไขชื่อ/บังคับชื่อ/ลบ (custom)
+  // ⋮ การกระทำ: ล็อค + แก้ไขชื่อ (ทุกห้อง) · บังคับชื่อ (custom) · ลบ (ทุกห้อง —
+  // ห้องเดิมเป็นการ "ซ่อน" แบบกู้คืนได้ + มี confirm, custom ลบทันทีตามเดิม)
   const actionsTd = document.createElement("td");
   actionsTd.className = "td-actions";
   const kebabItems: KebabItem[] = [
@@ -576,36 +621,54 @@ function buildRoomRow(code: string, label: string, custom: boolean, requireMembe
         void setRoomLock(code, !locked);
       },
     },
+    {
+      className: "member-row-btn edit",
+      label: "✏️ แก้ไขชื่อห้อง",
+      title: "แก้ไขชื่อแสดงของห้อง (รหัสห้องแก้ไม่ได้)",
+      onClick: startEditLabel,
+    },
   ];
   if (custom) {
-    kebabItems.push(
-      {
-        className: "member-row-btn edit",
-        label: "✏️ แก้ไขชื่อห้อง",
-        title: "แก้ไขชื่อแสดงของห้อง (รหัสห้องแก้ไม่ได้)",
-        onClick: startEditLabel,
+    kebabItems.push({
+      className: "member-row-btn require",
+      label: requireMember ? "👤 ปิดบังคับเลือกชื่อ" : "👤 เปิดบังคับเลือกชื่อ",
+      title: requireMember
+        ? "เปลี่ยนเป็นฟอร์มเดิมแบบ TQM (พิมพ์ชื่อเอง ไม่ผูกสิทธิ์รายคน)"
+        : "บังคับเลือกชื่อสมาชิกตอน join เหมือนห้อง poker squad — ใช้ระบบสิทธิ์เต็มรูปแบบ",
+      onClick: () => {
+        void updateCustomRoom(code, { requireMember: !requireMember });
       },
-      {
-        className: "member-row-btn require",
-        label: requireMember ? "👤 ปิดบังคับเลือกชื่อ" : "👤 เปิดบังคับเลือกชื่อ",
-        title: requireMember
-          ? "เปลี่ยนเป็นฟอร์มเดิมแบบ TQM (พิมพ์ชื่อเอง ไม่ผูกสิทธิ์รายคน)"
-          : "บังคับเลือกชื่อสมาชิกตอน join เหมือนห้อง poker squad — ใช้ระบบสิทธิ์เต็มรูปแบบ",
-        onClick: () => {
-          void updateCustomRoom(code, { requireMember: !requireMember });
-        },
-      },
-      {
-        className: "member-row-btn delete",
-        label: "🗑 ลบห้อง",
-        title: "ลบห้องออกจากลิสต์",
-        danger: true,
-        onClick: () => {
-          void deleteCustomRoom(code);
-        },
-      },
-    );
+    });
   }
+  kebabItems.push(
+    custom
+      ? {
+          className: "member-row-btn delete",
+          label: "🗑 ลบห้อง",
+          title: "ลบห้องออกจากลิสต์",
+          danger: true,
+          onClick: () => {
+            void deleteCustomRoom(code);
+          },
+        }
+      : {
+          className: "member-row-btn delete",
+          label: "🗑 ลบห้อง (ซ่อน)",
+          title: "ซ่อนห้องเดิมออกจากระบบ — กู้คืนได้จากหัวข้อ 'ห้องที่ซ่อน' ด้านล่าง",
+          danger: true,
+          onClick: () => {
+            showConfirmModal({
+              title: `ซ่อนห้อง "${label}"?`,
+              message: `ห้องจะหายจาก dropdown หน้าแรก เมนู admin และระบบสิทธิ์\n(ข้อมูลในห้อง + สิทธิ์รายห้องยังอยู่ — กู้คืนได้จาก "ห้องที่ซ่อน")`,
+              confirmText: "ซ่อนห้อง",
+              danger: true,
+              onConfirm: () => {
+                void hideDefaultRoom(code);
+              },
+            });
+          },
+        },
+  );
   actionsTd.appendChild(buildKebabMenu(kebabItems));
 
   tr.append(nameTd, codeTd, typeTd, actionsTd);
@@ -969,7 +1032,7 @@ function selectRoom(roomCode: string): void {
     el.classList.toggle("active", el.dataset.room === roomCode);
   });
   // Show room name
-  const room = MANAGED_ROOMS.find((r) => r.code === roomCode);
+  const room = effectiveManagedRooms().find((r) => r.code === roomCode);
   superAdminRoomName.textContent = room ? room.label : roomCode;
   hideAllAdminPages();
   superAdminPermissions.classList.remove("hidden");

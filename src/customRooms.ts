@@ -30,6 +30,16 @@ export interface CustomRoom {
   label: string;
   /** true = บังคับเลือกชื่อสมาชิกตอน join (ห้อง poker) · false = ฟอร์มเดิมแบบ TQM */
   requireMember: boolean;
+  /** override สำหรับห้องเดิมของระบบ: true = ถูกซ่อน (ลบ) จากระบบ — กู้คืนได้ */
+  deleted?: boolean;
+}
+
+/** ห้องในระบบหลังรวม override (ใช้แทน ROOM_OPTIONS ตรง ๆ ทุกที่ที่โชว์รายชื่อห้อง) */
+export interface ManagedRoom {
+  code: string;
+  label: string;
+  /** true = ห้อง custom, false = ห้องเดิม (อาจถูกแก้ชื่อ override) */
+  custom: boolean;
 }
 
 /** รหัสที่ห้ามใช้ — ห้องเฉพาะทางของระบบ */
@@ -101,6 +111,7 @@ function sanitizeRooms(raw: unknown): Record<string, CustomRoom> {
       code,
       label: typeof cfg.label === "string" && cfg.label.trim() ? cfg.label.trim().slice(0, 30) : code,
       requireMember: cfg.requireMember === true,
+      deleted: cfg.deleted === true,
     };
   }
   return out;
@@ -126,9 +137,42 @@ export function onCustomRoomsChanged(cb: () => void): () => void {
   return () => subscribers.delete(cb);
 }
 
-/** ห้อง custom ทั้งหมด เรียงตาม label a-z */
+/** ห้อง custom ทั้งหมด เรียงตาม label a-z — ไม่รวม entry ที่เป็น override ของห้องเดิม
+ *  (ห้องเดิมมี static option ของตัวเองอยู่แล้ว ถ้าใส่ซ้ำจะเป็น option ซ้อน) */
 export function getCustomRooms(): CustomRoom[] {
-  return Object.values(roomsCache).sort((a, b) => a.label.localeCompare(b.label, "th"));
+  return Object.values(roomsCache)
+    .filter((r) => !ROOM_OPTIONS.some((d) => d.code === r.code))
+    .sort((a, b) => a.label.localeCompare(b.label, "th"));
+}
+
+/** รายชื่อห้องใช้งานจริงหลังรวม override ทั้งหมด: ห้องเดิม (เว้นที่ถูกซ่อน +
+ *  ใช้ชื่อ override ถ้าแก้) + ห้อง custom — ใช้ทุกที่ที่โชว์/เลือกห้อง */
+export function effectiveManagedRooms(): ManagedRoom[] {
+  const out: ManagedRoom[] = [];
+  for (const d of ROOM_OPTIONS) {
+    const ov = roomsCache[d.code];
+    if (ov?.deleted) continue;
+    out.push({ code: d.code, label: ov?.label ?? d.label, custom: false });
+  }
+  for (const r of Object.values(roomsCache)) {
+    if (r.deleted) continue;
+    if (ROOM_OPTIONS.some((d) => d.code === r.code)) continue; // แสดงรวมกับห้องเดิมแล้ว
+    out.push({ code: r.code, label: r.label, custom: true });
+  }
+  return out;
+}
+
+/** ห้องเดิมที่ถูกซ่อน (ลบ) — ไว้แสดงในหัวข้อ "ห้องที่ซ่อน" เพื่อกู้คืน */
+export function getHiddenDefaultRooms(): { code: string; label: string }[] {
+  return ROOM_OPTIONS.filter((d) => roomsCache[d.code]?.deleted).map((d) => ({
+    code: d.code,
+    label: roomsCache[d.code]?.label ?? d.label,
+  }));
+}
+
+/** ห้องนี้ถูกซ่อนอยู่ไหม (override ของห้องเดิม) */
+export function isRoomHidden(code: string): boolean {
+  return roomsCache[code]?.deleted === true;
 }
 
 /** ห้อง custom ตาม code — null = ไม่มี */
@@ -189,14 +233,20 @@ export async function deleteCustomRoom(code: string): Promise<void> {
   }
 }
 
-/** แก้ไขห้อง custom (ชื่อแสดง / บังคับเลือกชื่อสมาชิก) — code แก้ไม่ได้ */
+/** แก้ไขห้อง (ชื่อแสดง / บังคับเลือกชื่อสมาชิก) — code แก้ไม่ได้
+ *  ห้องเดิมของระบบแก้ "ชื่อแสดง" ได้ (สร้าง override ที่ settings/customRooms/{code}) */
 export async function updateCustomRoom(
   code: string,
   patch: { label?: string; requireMember?: boolean },
 ): Promise<boolean> {
+  const isDefault = ROOM_OPTIONS.some((d) => d.code === code);
   const cur = getCustomRoom(code);
-  if (!cur) {
-    showToast(`⚠️ ไม่พบห้อง "${code}" (ห้องเดิมของระบบแก้ไม่ได้)`);
+  if (!cur && !isDefault) {
+    showToast(`⚠️ ไม่พบห้อง "${code}"`);
+    return false;
+  }
+  if (patch.requireMember !== undefined && isDefault) {
+    showToast("⚠️ ห้องเดิมของระบบสลับ 'บังคับเลือกชื่อ' ไม่ได้ (ผูกกับระบบสิทธิ์)");
     return false;
   }
   const fields: Partial<CustomRoom> = {};
@@ -209,14 +259,38 @@ export async function updateCustomRoom(
     fields.label = finalLabel;
   }
   if (patch.requireMember !== undefined) fields.requireMember = patch.requireMember;
+  if (Object.keys(fields).length === 0) return false;
   try {
     await update(ref(db, `${CUSTOM_ROOMS_PATH}/${code}`), fields);
-    showToast(`✏️ แก้ไขห้อง "${fields.label ?? cur.label}" แล้ว`);
+    showToast(`✏️ แก้ไขห้อง "${fields.label ?? cur?.label ?? code}" แล้ว`);
     return true;
   } catch (e) {
     console.error("[CustomRooms] Update error:", e);
     showToast("❌ แก้ไขห้องไม่สำเร็จ");
     return false;
+  }
+}
+
+/** ซ่อน (ลบ) ห้องเดิมของระบบ — แค่ override deleted:true โดยข้อมูลห้อง/สิทธิ์รายห้องยังอยู่
+ *  กู้คืนได้จากหัวข้อ "ห้องที่ซ่อน" ในหน้า 🏢 ห้อง */
+export async function hideDefaultRoom(code: string): Promise<void> {
+  try {
+    await update(ref(db, `${CUSTOM_ROOMS_PATH}/${code}`), { deleted: true });
+    showToast(`🗑 ซ่อนห้อง "${code}" แล้ว — กู้คืนได้จากหัวข้อ "ห้องที่ซ่อน"`);
+  } catch (e) {
+    console.error("[CustomRooms] Hide error:", e);
+    showToast("❌ ซ่อนห้องไม่สำเร็จ");
+  }
+}
+
+/** กู้คืนห้องเดิมที่ถูกซ่อน (ถอด flag deleted — ชื่อ override ที่เคยแก้ยังอยู่) */
+export async function restoreDefaultRoom(code: string): Promise<void> {
+  try {
+    await update(ref(db, `${CUSTOM_ROOMS_PATH}/${code}`), { deleted: null });
+    showToast(`♻️ กู้คืนห้อง "${code}" แล้ว`);
+  } catch (e) {
+    console.error("[CustomRooms] Restore error:", e);
+    showToast("❌ กู้คืนห้องไม่สำเร็จ");
   }
 }
 
@@ -393,7 +467,15 @@ export function syncRoomSelect(select: HTMLSelectElement, rooms: CustomRoom[]): 
     if (anchor) select.insertBefore(opt, anchor);
     else select.appendChild(opt);
   }
+  // override ของห้องเดิม: ซ่อน option ที่ถูกลบ + ใช้ชื่อที่แก้ไว้ (ครอบทั้ง option เดิมและ custom)
+  for (const opt of Array.from(select.querySelectorAll("option"))) {
+    const code = opt.value;
+    if (!code || code === "admin") continue;
+    const ov = roomsCache[code];
+    opt.hidden = ov?.deleted === true;
+    if (ov?.label) opt.textContent = ov.label;
+  }
   // คง selection เดิมถ้ายังมีอยู่ (custom ที่ถูกลบ → กลับไป "-- เลือกห้อง --")
-  const codes = new Set([...select.options].map((o) => o.value));
+  const codes = new Set([...select.options].filter((o) => !o.hidden).map((o) => o.value));
   select.value = prev && codes.has(prev) ? prev : "";
 }
