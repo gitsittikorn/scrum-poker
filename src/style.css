@@ -1852,6 +1852,8 @@ button.task-history-po.active {
   position: relative;
   display: inline-block;
 }
+/* ปุ่ม ⋮ — ต้องเด่นพอให้รู้ว่ากดได้ (ทับ opacity:0.5/ไร้ขอบ ของ .member-row-btn
+   ที่ทำให้กลืนกับพื้นเข้ม): ไอคอนสว่างเท่าข้อความชื่อ + ขอบเห็นชัด */
 .member-row-btn.kebab {
   width: 32px;
   height: 32px;
@@ -1860,6 +1862,18 @@ button.task-history-po.active {
   font-size: 1.1rem;
   font-weight: 800;
   line-height: 1;
+  display: inline-grid;
+  place-items: center;
+  opacity: 1;
+  color: var(--text-primary);
+  background: var(--bg-input);
+  border: 1.5px solid var(--text-muted);
+}
+.member-row-btn.kebab:hover {
+  opacity: 1;
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-glow);
 }
 .member-row-btn.kebab.open {
   background: var(--accent);
