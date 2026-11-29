@@ -257,11 +257,7 @@ function selectSettingsManagePage(): void {
     const el = btn as HTMLButtonElement;
     el.classList.toggle("active", el.dataset.room === "__settings__");
   });
-  superAdminPermissions.classList.add("hidden");
-  qaToolPage.classList.add("hidden");
-  couponUatPage.classList.add("hidden");
-  memberManagePage.classList.add("hidden");
-  document.getElementById("room-manage-page")?.classList.add("hidden");
+  hideAllAdminPages();
   document.getElementById("settings-manage-page")?.classList.remove("hidden");
   document.getElementById("super-admin-settings")?.classList.remove("hidden");
   roomsTabActive = false;
@@ -342,6 +338,20 @@ function buildKebabMenu(items: KebabItem[]): HTMLElement {
 let roomsTabActive = false;
 let roomFormBound = false;
 
+/** ซ่อนหน้าเนื้อหาทั้งหมดของ back-office (ทุก select* เรียกก่อนแล้วค่อยเปิดหน้าของตัวเอง —
+ *  กันการ์ดหน้าเก่าตกค้างด้านล่างเมื่อสลับเมนู) */
+function hideAllAdminPages(): void {
+  superAdminPermissions.classList.add("hidden");
+  qaToolPage.classList.add("hidden");
+  qaToolPage.classList.remove("qa-wide");
+  couponUatPage.classList.add("hidden");
+  couponUatPage.classList.remove("qa-wide");
+  memberManagePage.classList.add("hidden");
+  document.getElementById("room-manage-page")?.classList.add("hidden");
+  document.getElementById("settings-manage-page")?.classList.add("hidden");
+  superAdminPanel.classList.remove("qa-wide"); // ตัวที่ต้องกว้างค่อยใส่กลับเองหลังเรียก helper
+}
+
 /** Show the Room Manager tab — เพิ่ม/ลบห้อง custom + ดูห้องทั้งหมด */
 function selectRoomsTab(): void {
   selectedRoom = null;
@@ -351,12 +361,8 @@ function selectRoomsTab(): void {
     const el = btn as HTMLButtonElement;
     el.classList.toggle("active", el.dataset.room === ROOMS_TAB);
   });
-  superAdminPermissions.classList.add("hidden");
-  qaToolPage.classList.add("hidden");
-  couponUatPage.classList.add("hidden");
-  memberManagePage.classList.add("hidden");
-  const page = document.getElementById("room-manage-page");
-  page?.classList.remove("hidden");
+  hideAllAdminPages();
+  document.getElementById("room-manage-page")?.classList.remove("hidden");
   memberTabActive = false;
   roomsTabActive = true;
   bindRoomForm();
@@ -543,12 +549,8 @@ function selectCouponUat(): void {
     const el = btn as HTMLButtonElement;
     el.classList.toggle("active", el.dataset.room === COUPON_UAT_TAB);
   });
-  superAdminPermissions.classList.add("hidden");
-  qaToolPage.classList.add("hidden");
+  hideAllAdminPages();
   couponUatPage.classList.remove("hidden");
-  memberManagePage.classList.add("hidden");
-  document.getElementById("room-manage-page")?.classList.add("hidden");
-  document.getElementById("settings-manage-page")?.classList.add("hidden");
   roomsTabActive = false;
   memberTabActive = false;
   // Widen panel + page for the coupon tables
@@ -565,12 +567,8 @@ function selectQaTool(): void {
     const el = btn as HTMLButtonElement;
     el.classList.toggle("active", el.dataset.room === QA_TOOL_TAB);
   });
-  superAdminPermissions.classList.add("hidden");
+  hideAllAdminPages();
   qaToolPage.classList.remove("hidden");
-  couponUatPage.classList.add("hidden");
-  memberManagePage.classList.add("hidden");
-  document.getElementById("room-manage-page")?.classList.add("hidden");
-  document.getElementById("settings-manage-page")?.classList.add("hidden");
   roomsTabActive = false;
   memberTabActive = false;
   // Widen panel + tool page for the long tool rows
@@ -588,14 +586,11 @@ function selectMemberTab(): void {
     const el = btn as HTMLButtonElement;
     el.classList.toggle("active", el.dataset.room === MEMBER_TAB);
   });
-  superAdminPermissions.classList.add("hidden");
-  qaToolPage.classList.add("hidden");
-  couponUatPage.classList.add("hidden");
-  couponUatPage.classList.remove("qa-wide");
+  hideAllAdminPages();
   memberManagePage.classList.remove("hidden");
   superAdminPanel.classList.remove("qa-wide");
-  qaToolPage.classList.remove("qa-wide");
   memberTabActive = true;
+  roomsTabActive = false;
   renderMemberSubTabs();
   applyMemberSubTab();
   // member list — re-render ตอนรายชื่อเปลี่ยน (เฉพาะตอน sub-tab Members แสดง)
@@ -904,17 +899,11 @@ function selectRoom(roomCode: string): void {
   // Show room name
   const room = MANAGED_ROOMS.find((r) => r.code === roomCode);
   superAdminRoomName.textContent = room ? room.label : roomCode;
+  hideAllAdminPages();
   superAdminPermissions.classList.remove("hidden");
-  qaToolPage.classList.add("hidden");
-  couponUatPage.classList.add("hidden");
-  couponUatPage.classList.remove("qa-wide");
-  memberManagePage.classList.add("hidden");
-  document.getElementById("room-manage-page")?.classList.add("hidden");
-  document.getElementById("settings-manage-page")?.classList.add("hidden");
+  superAdminPanel.classList.remove("qa-wide");
   roomsTabActive = false;
   memberTabActive = false;
-  superAdminPanel.classList.remove("qa-wide");
-  qaToolPage.classList.remove("qa-wide");
   // Listen for both feature state and permissions
   listenFeatureState(roomCode);
   listenPermissions(roomCode);
