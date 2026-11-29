@@ -818,10 +818,13 @@ export function updateUI(roomData: RoomData): void {
     statusDot.className = "status-dot locked";
     statusText.textContent = "Voting locked";
     if (can("voting_reveal")) btnReveal.style.display = "none";
-  } else if (taskGate) {
+  } else if (taskGate && !can("clickup_fetch_task")) {
     cancelUnlockTimer();
     // ยังไม่ได้ดึงการ์ด — แจ้งในแถวสถานะ (ที่เดียวกับ "Voting locked") ให้สมาชิก
     // รู้ว่าการ์ดกดไม่ได้เพราะรอ PO ดึง task ไม่ใช่ระบบพัง
+    // เฉพาะคนที่ดึง task ไม่ได้ — ผู้มีสิทธิ์ clickup_fetch_task (PO/deputy/ผู้ได้รับมอบ)
+    // เห็นแถบเตือนบนหัว banner + mascot เตือนอยู่แล้ว ข้อความนี้จึงซ้ำซ้อน (โดยเฉพาะ
+    // หลังบันทึก point จบรอบ = task ถูกเคลียร์) → ตกไป branch ล่าง = ซ่อนแถบสถานะ
     statusDot.className = "status-dot";
     statusText.textContent = "🔒 ยังไม่ได้ดึงการ์ด — รอ PO ดึง Task จาก ClickUp ก่อนโหวต";
     const existing = document.getElementById("btn-revote");
@@ -849,7 +852,8 @@ export function updateUI(roomData: RoomData): void {
     if (existing) existing.remove();
   } else {
     cancelUnlockTimer();
-    // ไม่ล็อคและไม่รอ task = ซ่อนแถบสถานะไปเลย (เดิมแสดง "Select your estimate"
+    // ไม่ล็อคและไม่รอ task (รวมถึง PO ที่กำลังรอดึง task — มีแถบเตือนบนหัว + mascot
+    // เตือนแทนแล้ว) = ซ่อนแถบสถานะไปเลย (เดิมแสดง "Select your estimate"
     // รกเกินจำเป็น — สถานะโหวตเห็นจาก ✅ / highlight บนการ์ดผู้เล่นอยู่แล้ว)
     votingStatus.style.display = "none";
     const existing = document.getElementById("btn-revote");

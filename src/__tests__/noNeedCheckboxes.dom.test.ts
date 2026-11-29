@@ -111,6 +111,8 @@ const {
   handleSaveToClickUp,
   handleClearClickUpTask,
   handleSetGroomMode,
+  handleResolveClickUp,
+  resetClickUpAttention,
 } = await import("../clickup");
 const { state } = await import("../state");
 const { updateUI, handleReveal, handleVote, handleCustomVote, handleKick } = await import("../voting");
@@ -119,11 +121,15 @@ const { showToast, showNotVotedModal, showConfirmModal } = await import("../ui")
 const { initInfoTips } = await import("../infoTips");
 const { update: updateMock, set: setMock } = await import("../firebase");
 import type { ActiveTask, RoomData, User } from "../types";
+import { FEATURES, TOAST_DURATION_MS } from "../config";
 
 const ROOM = "Cold";
 const reminderEl = document.getElementById("task-required-reminder")!;
 const scrollSpy = vi.fn();
 reminderEl.scrollIntoView = scrollSpy;
+const logoEl = document.getElementById("clickup-logo")!;
+/** สถานะ animation โลโก้ ClickUp — pulse+bounce เปิดอยู่หรือไม่ */
+const animating = (): boolean => logoEl.classList.contains("clickup-attention");
 
 const user = (over: Partial<User> & Pick<User, "name" | "role">): User => ({
   vote: null,
@@ -1205,5 +1211,209 @@ describe("Dev Cing (deputy) — โหมด Groom/Pre-Groom เหมือน 
 
     await handleSetGroomMode("pre");
     expect(updateMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("ClickUp logo attention animation — pulse+bounce เมื่อห้องยังไม่มี task", () => {
+  // eligibility ใช้ตัวเดียวกับแถบเตือน (updateTaskRequiredReminder) — เช็คคู่กันเสมอ
+  it("TC01 — PO มีสิทธิ์ + ห้องไม่มี task: โลโก้แอนิเมต พร้อมแถบเตือนแสดง", () => {
+    updateTaskRequiredReminder(noTaskRoom());
+    expect(animating()).toBe(true);
+    expect(reminderEl.classList.contains("hidden")).toBe(false);
+  });
+
+  it("TC02 — QA ไม่มีสิทธิ์ clickup_fetch_task: ไม่แอนิเมต (แถบเตือนก็ซ่อน)", () => {
+    state.currentRole = "qa";
+    state.currentUid = "qa1";
+    state.currentUser = { uid: "qa1", name: "Run", realName: "Run" };
+    updateTaskRequiredReminder(noTaskRoom());
+    expect(animating()).toBe(false);
+    expect(reminderEl.classList.contains("hidden")).toBe(true);
+  });
+
+  it("TC05 — ห้องมี activeTask อยู่แล้ว: ไม่แอนิเมต", () => {
+    updateTaskRequiredReminder({ ...noTaskRoom(), activeTask });
+    expect(animating()).toBe(false);
+  });
+
+  it("TC14/TC15 — reveal หรือ lock: ไม่แอนิเมต", () => {
+    updateTaskRequiredReminder({ ...noTaskRoom(), revealed: true });
+    expect(animating()).toBe(false);
+    updateTaskRequiredReminder({ ...noTaskRoom(), locked: true });
+    expect(animating()).toBe(false);
+  });
+
+  it("TC12/TC13 — ติ๊ก/เลิก Groom ไม่มี Task: หยุด/กลับมาทันทีไม่รอ room tick", () => {
+    updateTaskRequiredReminder(noTaskRoom());
+    expect(animating()).toBe(true);
+    setNoNeedTask(true);
+    expect(animating()).toBe(false);
+    setNoNeedTask(false);
+    expect(animating()).toBe(true);
+  });
+
+  it("TC19/TC20 — สิทธิ์เปลี่ยน real-time (onPermissionsChanged → updateUI): animation ตามสิทธิ์ล่าสุด", () => {
+    updateTaskRequiredReminder(noTaskRoom());
+    expect(animating()).toBe(true);
+    // ถูกเพิกถอน — เปลี่ยน viewer เป็น QA แล้ว re-render ตาม path เดียวกับ permission change
+    state.currentRole = "qa";
+    state.currentUid = "qa1";
+    state.currentUser = { uid: "qa1", name: "Run", realName: "Run" };
+    updateTaskRequiredReminder(noTaskRoom());
+    expect(animating()).toBe(false);
+    // ได้รับสิทธิ์คืน
+    state.currentRole = "po";
+    state.currentUid = "po1";
+    state.currentUser = { uid: "po1", name: "Yam", realName: "Yam" };
+    updateTaskRequiredReminder(noTaskRoom());
+    expect(animating()).toBe(true);
+  });
+
+  it("TC33 — ปิด ClickUp integration กลางห้อง (feature flag → updateUI): animation หยุด", () => {
+    try {
+      updateTaskRequiredReminder(noTaskRoom());
+      expect(animating()).toBe(true);
+      FEATURES.clickup = false;
+      updateTaskRequiredReminder(noTaskRoom());
+      expect(animating()).toBe(false);
+    } finally {
+      FEATURES.clickup = true;
+    }
+  });
+
+  it("TC06/TC07 — ระหว่างดึง task หยุดทันที · สำเร็จแล้ว room tick ยืนยัน task = ยังไม่แอนิเมต", async () => {
+    updateTaskRequiredReminder(noTaskRoom());
+    expect(animating()).toBe(true);
+    clickupUrlInput.value = "https://app.clickup.com/t/task-9";
+
+    // คุม fetch ให้ค้างระหว่างทาง — ตรวจว่าหยุดทันทีที่เริ่มดึง (State B)
+    let release!: (v: Response) => void;
+    const gate = new Promise<Response>((res) => (release = res));
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (() => gate) as typeof fetch;
+    let done: Promise<void>;
+    try {
+      done = handleResolveClickUp();
+      expect(animating()).toBe(false);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+    release({
+      ok: true,
+      status: 200,
+      json: async () => ({ taskId: "task-9", name: "Card X", url: "u", customId: null, status: null, links: [] }),
+    } as Response);
+    await done;
+
+    // สำเร็จ: ไม่กลับมาเองก่อน room tick (กันกะพริบ) · tick ถัดมาพร้อม task = ยังไม่แอนิเมต
+    expect(animating()).toBe(false);
+    updateTaskRequiredReminder({ ...noTaskRoom(), activeTask });
+    expect(animating()).toBe(false);
+  });
+
+  it("TC11 — กดดึง task โดยไม่วางลิงก์: ไม่เริ่ม fetch สถานะ animation คงเดิม", async () => {
+    updateTaskRequiredReminder(noTaskRoom());
+    clickupUrlInput.value = "";
+    await handleResolveClickUp();
+    expect(animating()).toBe(true);
+  });
+
+  it("TC09/TC10 — ดึงไม่สำเร็จ: หยุดขณะ error toast แสดง กลับมาเมื่อ toast หมดอายุ", async () => {
+    vi.useFakeTimers();
+    try {
+      updateTaskRequiredReminder(noTaskRoom());
+      clickupUrlInput.value = "bad-link";
+      h.store.responses["resolve-task"] = { data: { error: "task ไม่ถูกต้อง" }, status: 500 };
+      await handleResolveClickUp();
+      expect(showToast).toHaveBeenCalled(); // error ตามระบบเดิม (toast)
+      expect(animating()).toBe(false); // หยุดขณะ error แสดง (State D)
+      vi.advanceTimersByTime(TOAST_DURATION_MS); // toast หมดอายุ → ประเมินใหม่
+      expect(animating()).toBe(true); // ยังไม่มี task + ผ่านเงื่อนไข = กลับมาแอนิเมต
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("TC22 — ออกจากห้อง (handleLeave → resetClickUpAttention): ล้าง animation ไม่ค้าง", () => {
+    updateTaskRequiredReminder(noTaskRoom());
+    expect(animating()).toBe(true);
+    resetClickUpAttention();
+    expect(animating()).toBe(false);
+  });
+});
+
+describe("PO Reminder Mascot — มอนสเตอร์โผล่ซ้ายล่างเตือน PO ให้ดึง Task", () => {
+  /** mascot DOM สร้าง lazy ครั้งแรกที่เปิด — หากยังไม่มีถือว่า "ปิด" */
+  const mascotOn = (): boolean => {
+    const el = document.getElementById("po-reminder-mascot");
+    return !!el && el.classList.contains("on");
+  };
+
+  it("PO + ไม่มี task: mascot โผล่ (สร้าง DOM + ติด class on) พร้อมโลโก้/แถบเตือน", () => {
+    document.getElementById("po-reminder-mascot")?.remove(); // ให้ lazy-init รันจริงในเคสนี้
+    updateTaskRequiredReminder(noTaskRoom());
+    expect(mascotOn()).toBe(true);
+    expect(animating()).toBe(true);
+    expect(document.querySelectorAll("#po-reminder-mascot").length).toBe(1); // ตัวเดียว ไม่ซ้ำ
+  });
+
+  it("QA ไม่มีสิทธิ์: ไม่แสดง", () => {
+    updateTaskRequiredReminder(noTaskRoom());
+    state.currentRole = "qa";
+    state.currentUid = "qa1";
+    state.currentUser = { uid: "qa1", name: "Run", realName: "Run" };
+    updateTaskRequiredReminder(noTaskRoom());
+    expect(mascotOn()).toBe(false);
+  });
+
+  it("มี task อยู่แล้ว / reveal: หยุด", () => {
+    updateTaskRequiredReminder(noTaskRoom());
+    updateTaskRequiredReminder({ ...noTaskRoom(), activeTask });
+    expect(mascotOn()).toBe(false);
+    updateTaskRequiredReminder({ ...noTaskRoom(), revealed: true });
+    expect(mascotOn()).toBe(false);
+  });
+
+  it("ติ๊ก Groom ไม่มี Task: หยุดทันที · เลิกติ๊ก: กลับมา (ไม่รอ room tick)", () => {
+    updateTaskRequiredReminder(noTaskRoom());
+    setNoNeedTask(true);
+    expect(mascotOn()).toBe(false);
+    setNoNeedTask(false);
+    expect(mascotOn()).toBe(true);
+  });
+
+  it("ระหว่างดึง task: ซ่อน · สำเร็จแล้วมี task: ยังซ่อน (รอ room tick)", async () => {
+    updateTaskRequiredReminder(noTaskRoom());
+    clickupUrlInput.value = "https://app.clickup.com/t/task-9";
+    h.store.responses["resolve-task"] = {
+      data: { taskId: "task-9", name: "Card X", url: "u", customId: null, status: null, links: [] },
+    };
+    await handleResolveClickUp();
+    expect(mascotOn()).toBe(false);
+    updateTaskRequiredReminder({ ...noTaskRoom(), activeTask });
+    expect(mascotOn()).toBe(false);
+  });
+
+  it("ดึงไม่สำเร็จ: mascot กลับมาทันที (ไม่รอ timer) ส่วนโลโก้รอ error toast หมดอายุ", async () => {
+    vi.useFakeTimers();
+    try {
+      updateTaskRequiredReminder(noTaskRoom());
+      clickupUrlInput.value = "bad-link";
+      h.store.responses["resolve-task"] = { data: { error: "boom" }, status: 500 };
+      await handleResolveClickUp();
+      expect(mascotOn()).toBe(true); // spec: หากดึงไม่สำเร็จให้แสดงต่อ
+      expect(animating()).toBe(false); // โลโก้ยังหยุดอยู่ระหว่าง toast
+      vi.advanceTimersByTime(TOAST_DURATION_MS);
+      expect(animating()).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ออกจากห้อง: ล้าง mascot ไม่ค้างข้ามห้อง", () => {
+    updateTaskRequiredReminder(noTaskRoom());
+    expect(mascotOn()).toBe(true);
+    resetClickUpAttention();
+    expect(mascotOn()).toBe(false);
   });
 });

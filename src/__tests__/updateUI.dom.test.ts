@@ -280,6 +280,16 @@ describe("Task gate — ล็อคการ์ดก่อน PO ดึง tas
     expect(statusRow().querySelector(".status-text")!.textContent).toContain("ยังไม่ได้ดึงการ์ด");
   });
 
+  it("PO ไม่เห็น 'ยังไม่ได้ดึงการ์ด' ในแถบสถานะ — มีแถบเตือนบนหัว banner + mascot เตือนอยู่แล้ว (ซ้ำซ้อน)", () => {
+    // เครื่องของ PO (เช่นหลังบันทึก point จบรอบ = task ถูกเคลียร์)
+    state.currentRole = "po";
+    state.currentUid = "po1";
+    state.currentUser = { uid: "po1", name: "Yam", realName: "Yam" };
+    updateUI(room({ po, dev1: user({ name: "Tien", role: "dev" }) }, { activeTask: undefined }));
+    expect(firstCard().classList.contains("disabled")).toBe(true); // การ์ดยังล็อคอยู่เหมือนเดิม
+    expect(statusRow().style.display).toBe("none"); // แต่แถบสถานะถูกซ่อน — ไม่ซ้ำกับแถบเตือนบนหัว
+  });
+
   it("PO ดึง task มาแล้ว (room tick ใหม่) → ปลดล็อค + ซ่อนแถบสถานะ (ไม่มี 'Select your estimate' แล้ว)", () => {
     updateUI(room({ po, dev1: user({ name: "Tien", role: "dev" }) }, { activeTask: undefined }));
     expect(firstCard().classList.contains("disabled")).toBe(true);

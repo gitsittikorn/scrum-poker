@@ -28,6 +28,7 @@
 | `src/reactions.ts` | Live floating reactions, message reactions, quick reaction popups |
 | `src/members.ts` | Member registry (`members/` node): listener + cache (hydrate จาก localStorage ทันทีตอนโหลด + retry/watchdog ถ้า listener ค้าง), CRUD, name lookup per role, `getMemberById`/`getMemberIdByName` (permission อ้างอิง member ID) |
 | `src/customRooms.ts` | ห้องแบบกำหนดเอง (`settings/customRooms` — super admin เพิ่ม/ลบผ่านหน้าเว็บ ไม่ต้อง deploy): listener + cache แบบเดียวกับ members, `syncRoomSelect` เติม dropdown หน้าแรก, `isRealNameRoom` (ห้องเดิม + custom ที่ติ๊กบังคับเลือกชื่อ), validation รหัสห้อง |
+| `src/poReminderMascot.ts` | Component มอนสเตอร์ม่วงโผล่ซ้ายล่างเตือน PO ให้ดึง Task (leaf module — DOM lazy ครั้งเดียว, cycle แสดง/ซ่อน 5 วิ ทำใน CSS ล้วน) · eligibility คุมที่ clickup.ts (`isTaskRequiredActive` — เงื่อนไขเดียวกับแถบเตือน + โลโก้ pulse) |
 | `src/permissions/` | 🛡️ Member Permission Management: `types.ts` (type ทั้งหมด) · `registry.ts` (38 permission keys + audited defaults — single source of truth) · `resolver.ts` (pure resolver 6 ระดับ) · `store.ts` (Firebase adapter + transaction save + audit) · `session.ts` (`can()` API + real-time + legacy deputy cutover) · `adminUi.ts` (modal/matrix/audit/migration UI) · `migration.ts` (deputy migration dry-run/idempotent/cutover) |
 | `src/couponCalc.ts` | คูปองส่วนลด TA — engine คำนวณ + validation 17 ข้อ (pure module พอร์ตสูตร Excel coupon-uat/references, ไม่แตะ DOM/Firebase) |
 | `src/couponTestdata.ts` | Test Cases 24 เคส + expected values จากไฟล์ Excel "UAT คูปองส่วนลด TA(BOTH).xlsx" |

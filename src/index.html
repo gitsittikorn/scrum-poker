@@ -98,7 +98,14 @@
           ยังไม่ได้เลือกการ์ด — กรุณาดึง Task จาก ClickUp ก่อนดำเนินการโหวต
         </div>
         <div id="clickup-input-row" class="clickup-input-row hidden">
-          <span class="clickup-label">🔗 Task</span>
+          <span class="clickup-label">
+            <!-- โลโก้ ClickUp (SVG เดียวกับ LINK_ICONS ใน clickup.ts) — pulse+bounce
+                 ผ่าน class .clickup-attention เมื่อห้องยังไม่มี task (ผู้มีสิทธิ์ดึงเท่านั้น) -->
+            <span id="clickup-logo" class="clickup-logo" aria-hidden="true">
+              <span class="clickup-logo-pulse"></span>
+              <svg class="clickup-logo-mark" viewBox="0 0 24 24"><path fill="#7B68EE" d="M2 6.6 12 1l10 5.6v3L12 4 2 9.6z"/><path fill="#7B68EE" opacity=".65" d="M2 17.4 12 23l10-5.6v-3L12 20 2 14.4z"/></svg>
+            </span>
+            Task</span>
           <input
             type="text"
             id="clickup-url-input"

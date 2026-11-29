@@ -39,10 +39,11 @@ import {
 import { showConfirmModal, showToast, showSaveSplash, showWakeNotice } from "./ui";
 import { sendSystemMessage } from "./chat";
 import { buildGroomingComment, dedupeTaskLinks, formatDateTime, parseRange, rangeFor, safeHttpUrl, unanimousFor } from "./utils";
-import { FEATURES } from "./config";
+import { FEATURES, TOAST_DURATION_MS } from "./config";
 import { ADMIN_ROOM } from "./constants";
 import { state } from "./state";
 import { can } from "./permissions/session";
+import { setPOReminderMascot } from "./poReminderMascot";
 import { buildRoundResetUpdates, resetLocalVoteUi } from "./roomReset";
 import type { ActiveTask, GroomMode, RoomData, TaskHistoryEntry, TaskLink, User } from "./types";
 
@@ -273,13 +274,84 @@ let taskReminderScrolled = false;
  *  แถบที่ซ่อนไว้จะไม่กลับมาหลัง uncheck จนกว่าจะมีคนขยับห้อง) */
 let lastReminderRoomData: RoomData | null = null;
 
+/** เงื่อนไข "ห้องยังไม่มี task และผู้ใช้คนนี้ต้องเป็นคนดึง" — ใช้ร่วมกันระหว่าง
+ *  แถบเตือน "ยังไม่ได้เลือกการ์ด" และ animation โลโก้ ClickUp (pulse+bounce)
+ *  เพื่อให้สอง UI ตัดสินใจจาก eligibility เดียวกันเสมอ (single source of truth):
+ *  ห้อง poker จริง + เปิด ClickUp + มีสิทธิ์ clickup_fetch_task (permission engine —
+ *  ให้/เพิกถอนรายคนแบบ real-time ผ่าน onPermissionsChanged → updateUI) + ไม่ได้ติ๊ก
+ *  "Groom ไม่มี Task" + ยังไม่มี activeTask + ไม่ reveal + ไม่ lock */
+function isTaskRequiredActive(roomData: RoomData): boolean {
+  return (
+    FEATURES.clickup &&
+    !state.isWheelRoom &&
+    state.currentRoom !== ADMIN_ROOM &&
+    can("clickup_fetch_task") &&
+    !state.noNeedTask &&
+    !roomData.activeTask &&
+    !roomData.revealed &&
+    !roomData.locked
+  );
+}
+
+/** กำลังดึง task จาก ClickUp (ปุ่ม "ดึง Task" / reuse จาก History) — ระหว่างนี้
+ *  โลโก้หยุด pulse+bounce (State B) แต่แถบเตือนยังใช้เงื่อนไขเดิม ไม่กระทบ */
+let resolveInFlight = false;
+
+/** timer ประเมิน animation ใหม่หลัง error toast หมดอายุ — เก็บไว้เคลียร์ตอนออกห้อง
+ *  กัน callback ค้างยิงหลังเปลี่ยนห้อง (snapshot เก่า + state ใหม่ปนกัน) */
+let resolveFlightReevalTimer: number | null = null;
+
+/** ซิงก์ class .clickup-attention บนโลโก้ ClickUp จาก snapshot ล่าสุด — toggle class
+ *  เฉย ๆ (ไม่สร้าง DOM/listener ใหม่) เรียกซ้ำกี่ครั้งก็ปลอดภัย */
+function syncClickUpLogoAttention(): void {
+  if (!lastReminderRoomData) return;
+  const animate = isTaskRequiredActive(lastReminderRoomData) && !resolveInFlight;
+  document.getElementById("clickup-logo")?.classList.toggle("clickup-attention", animate);
+}
+
+/** เริ่มสถานะ "กำลังดึง task" — หยุด animation ทันที ไม่รอ room tick */
+function beginResolveFlight(): void {
+  resolveInFlight = true;
+  document.getElementById("clickup-logo")?.classList.remove("clickup-attention");
+  setPOReminderMascot(false);
+}
+
+/** จบสถานะ "กำลังดึง task":
+ *  - สำเร็จ = ไม่สั่งอะไรเพิ่ม — ปล่อยให้ room tick ยืนยัน activeTask ก่อน (ทุกเครื่อง
+ *    เห็นเหมือนกัน real-time) กัน animation กะพริบกลับมาแล้วหายในจังหวะ tick มาถึง
+ *  - พลาด = ยังไม่มี task แน่นอน แต่ error toast กำลังแสดงอยู่ (State D) — โลโก้รอ
+ *    toast หมดอายุ (TOAST_DURATION_MS) ค่อยประเมินใหม่ · mascot กลับมาทันที
+ *    ตาม spec ("หากดึง Task ไม่สำเร็จ ให้แสดงต่อ") โดยคำนวณจาก snapshot ล่าสุด */
+function endResolveFlight(failed: boolean): void {
+  resolveInFlight = false;
+  if (failed) {
+    if (lastReminderRoomData) setPOReminderMascot(isTaskRequiredActive(lastReminderRoomData));
+    resolveFlightReevalTimer = window.setTimeout(syncClickUpLogoAttention, TOAST_DURATION_MS);
+  }
+}
+
+/** ล้าง UI attention ของ ClickUp ทั้งหมดตอนออกจากห้อง — กัน animation ค้างจากห้องก่อน
+ *  (TC22: เปลี่ยนห้อง/refresh ต้องประเมินใหม่จาก state ของห้องปัจจุบันเท่านั้น)
+ *  ห้องใหม่จะตั้งค่ากลับมาเองจาก room tick แรก */
+export function resetClickUpAttention(): void {
+  resolveInFlight = false;
+  if (resolveFlightReevalTimer != null) {
+    window.clearTimeout(resolveFlightReevalTimer);
+    resolveFlightReevalTimer = null;
+  }
+  lastReminderRoomData = null; // snapshot ของห้องเก่าใช้ต่อไม่ได้ — sync กลาย no-op จนกว่าจะมี tick ใหม่
+  document.getElementById("clickup-logo")?.classList.remove("clickup-attention");
+  setPOReminderMascot(false);
+}
+
 /** แถบ "ยังไม่ได้เลือกการ์ด — กรุณาดึง Task จาก ClickUp ก่อนดำเนินการโหวต"
  *  แสดงเฉพาะผู้มีสิทธิ์ดึง task (permission engine — clickup_fetch_task)
  *  สมาชิกทั่วไปไม่เห็น (banner ถูกซ่อนอยู่แล้วสำหรับ non-admin ที่ไม่มี task)
  *  แสดงตั้งแต่ยังไม่มี task (จะได้ดึงก่อนเริ่มโหวต) และเน้นย้ำเมื่อมีคนเริ่มโหวต
  *  PO ดึงการ์ดแล้ว = แถบหายทันที (real-time ผ่าน room tick)
  *  req 13 — "Groom ไม่มี Task" (rooms/{roomId}/noNeedTask — sync ทั้งห้อง) ทำให้
- *  active = false ทั้งแถบ: ซ่อนแถบ + ไม่ scroll + ไม่ pulse โดยไม่แตะข้อมูลห้องอื่น */
+ *  active = false ทั้งแถบ: ซ่อนแถบ + ไม่ scroll + ไม่ pulse โดยไม่แตะข้อมูลห้องอื่น
+ *  โลโก้ ClickUp (#clickup-logo) ใช้ eligibility เดียวกัน + ห้ามแอนิเมตระหว่างกำลังดึง task */
 export function updateTaskRequiredReminder(roomData: RoomData): void {
   lastReminderRoomData = roomData; // เก็บ snapshot ไว้ให้ setNoNeedTask re-render ทันที (req 17)
   const el = document.getElementById("task-required-reminder");
@@ -291,17 +363,15 @@ export function updateTaskRequiredReminder(roomData: RoomData): void {
     if (noNeedTaskCheckbox.checked !== synced) noNeedTaskCheckbox.checked = synced;
     state.noNeedTask = synced;
   }
-  if (!el) return;
   // เตือนเฉพาะผู้มีสิทธิ์ดึง task (คนที่ดึงไม่ได้ไม่มีอะไรต้องทำกับแถบนี้)
-  const active =
-    FEATURES.clickup &&
-    !state.isWheelRoom &&
-    state.currentRoom !== ADMIN_ROOM &&
-    can("clickup_fetch_task") &&
-    !state.noNeedTask &&
-    !roomData.activeTask &&
-    !roomData.revealed &&
-    !roomData.locked;
+  const active = isTaskRequiredActive(roomData);
+  // โลโก้ ClickUp pulse+bounce — เงื่อนไขเดียวกับแถบเตือน บวก "ไม่ได้กำลังดึง task"
+  document
+    .getElementById("clickup-logo")
+    ?.classList.toggle("clickup-attention", active && !resolveInFlight);
+  // mascot มอนสเตอร์โบกมือ (ซ้ายล่าง) — eligibility เดียวกัน หยุดช่วงกำลังดึง task
+  setPOReminderMascot(active && !resolveInFlight);
+  if (!el) return;
   el.classList.toggle("hidden", !active);
   if (active && !taskReminderScrolled) {
     taskReminderScrolled = true;
@@ -543,7 +613,9 @@ export async function handleResolveClickUp(): Promise<void> {
 
   btnClickupResolve.disabled = true;
   btnClickupResolve.textContent = "…กำลังดึง";
+  beginResolveFlight(); // หยุด pulse+bounce ของโลโก้ทันทีระหว่างรอ backend (State B)
   const wakeTimer = armWakeNotice("ดึง task");
+  let failed = false;
   try {
     const task = await api<ResolvedTask>("/api/clickup/resolve-task", { input });
     await applyResolvedTask(task);
@@ -551,11 +623,13 @@ export async function handleResolveClickUp(): Promise<void> {
     // (กด "ดึง Task" ซ้ำ = re-resolve การ์ดใหม่ สดวิธี refresh ข้อมูล description/links)
     showToast(`✅ ตั้ง task แล้ว: ${task.name}`);
   } catch (err) {
+    failed = true;
     showToast(`❌ ${(err as Error).message}`);
   } finally {
     window.clearTimeout(wakeTimer);
     btnClickupResolve.disabled = false;
     btnClickupResolve.textContent = "ดึง Task";
+    endResolveFlight(failed);
   }
 }
 
@@ -622,17 +696,21 @@ async function handleReuseHistoryTask(entry: TaskHistoryEntry, btn: HTMLButtonEl
   historyReuseInFlight = true;
   btn.disabled = true;
   btn.textContent = "…กำลังดึง";
+  beginResolveFlight(); // reuse จาก History ก็เป็นการดึง task — หยุด animation เหมือนกัน
+  let failed = false;
   try {
     const task = await api<ResolvedTask>("/api/clickup/resolve-task", { input: entry.taskId });
     await applyResolvedTask(task);
     showToast(`✅ นำ "${task.name}" กลับมา groom แล้ว`);
     document.getElementById("task-history-modal")?.remove();
   } catch (err) {
+    failed = true;
     showToast(`❌ ${(err as Error).message}`);
     btn.disabled = false;
     btn.textContent = "นำมา Groom ใหม่";
   } finally {
     historyReuseInFlight = false;
+    endResolveFlight(failed);
   }
 }
 

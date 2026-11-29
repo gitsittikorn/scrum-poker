@@ -507,6 +507,195 @@ body {
   white-space: nowrap;
 }
 
+/* ===== โลโก้ ClickUp หน้า label "Task" + attention animation (pulse+bounce) =====
+ * เคลื่อนไหวเฉพาะโลโก้และวง pulse เท่านั้น — ใช้ transform/opacity ล้วน ๆ
+ * (ไม่ layout shift) · class .clickup-attention ติ้กโดย updateTaskRequiredReminder
+ * เมื่อห้องยังไม่มี task และผู้ใช้มีสิทธิ์ clickup_fetch_task */
+.clickup-logo {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  flex: none;
+  vertical-align: -3px; /* จัดกลางกับข้อความ label แทน emoji 🔗 เดิม */
+}
+
+.clickup-logo-mark {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* วงแสงม่วง (แบรนด์ ClickUp #7B68EE) — layer แยกก่อนโลโก้ใน DOM = อยู่หลังโลโก้
+ * ไม่บังข้อความ/ปุ่มอื่น · pointer-events: none = ไม่แตะพื้นที่คลิกของ input/ปุ่ม */
+.clickup-logo-pulse {
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  background: rgba(123, 104, 238, 0.38);
+  box-shadow: 0 0 10px rgba(123, 104, 238, 0.45);
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Bounce — กระเด้งหลัก 7px + ซ้ำเล็ก 3px แล้วหยุดพัก (0/40-100%) ต่อรอบ 2.5s */
+.clickup-logo.clickup-attention .clickup-logo-mark {
+  animation: clickup-attention-bounce 2.5s ease-in-out infinite;
+}
+
+/* Pulse — วงแสงขยาย 1 → 1.6 แล้วจางหาย ภายในรอบเดียวกับ bounce */
+.clickup-logo.clickup-attention .clickup-logo-pulse {
+  animation: clickup-attention-pulse 2.5s ease-out infinite;
+}
+
+@keyframes clickup-attention-bounce {
+  0%, 40%, 100% { transform: translateY(0); }
+  12% { transform: translateY(-7px); }
+  24% { transform: translateY(0); }
+  31% { transform: translateY(-3px); }
+}
+
+@keyframes clickup-attention-pulse {
+  0% { transform: scale(1); opacity: 0.5; }
+  65%, 100% { transform: scale(1.6); opacity: 0; }
+}
+
+/* Reduced motion — ถอดการเคลื่อนไหวทั้งคู่ เหลือ halo นิ่งบอกว่ายังไม่มี task
+ * (แถบเตือนข้อความเดิมยังทำงานตามปกติ — animation ไม่ใช่ช่องทางเดียว) */
+@media (prefers-reduced-motion: reduce) {
+  .clickup-logo.clickup-attention .clickup-logo-mark,
+  .clickup-logo.clickup-attention .clickup-logo-pulse {
+    animation: none;
+  }
+  .clickup-logo.clickup-attention .clickup-logo-pulse {
+    opacity: 0.35;
+    transform: scale(1.25);
+  }
+}
+
+/* ===== PO Reminder Mascot — มอนสเตอร์ม่วงโผล่ซ้ายล่าง เตือน PO ให้ดึง Task =====
+ * fixed + pointer-events:none ทั้งก้อน = ไม่แตะปุ่มไหน ไม่ขยับ layout ·
+ * ลอยสูงเหนือ bottom bar (สูงจริง ~77px — Wheel/React/Sound/Chat) ขึ้นมาจนเกือบ
+ * กลางจอ: bottom ใช้ clamp ตามความสูง viewport ·
+ * cycle แสดง 5 วิ / ซ่อน 5 วิ ทำด้วย keyframes วน infinite — ไม่มี JS timer */
+.po-mascot {
+  position: fixed;
+  left: 14px;
+  bottom: clamp(96px, 24vh, 240px);
+  z-index: 140;
+  display: none; /* ปิด = ไม่มีในหน้าจอเลย (task แล้ว/ไม่ใช่ผู้มีสิทธิ์/ห้องอื่น) */
+  flex-direction: column;
+  align-items: center;
+  pointer-events: none;
+}
+
+.po-mascot.on {
+  display: flex;
+  animation: po-mascot-cycle 10s ease-in-out infinite;
+}
+
+.po-mascot-body {
+  width: 128px;
+  height: 128px;
+}
+
+.po-mascot-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  overflow: visible; /* แขนยกโบกเลยขอบ viewBox ได้ */
+}
+
+/* แขนขวาโบก — หมุนที่ไหล่ ไม่ขยับตัวตัวอื่น */
+.po-mascot-arm {
+  transform-box: view-box;
+  transform-origin: 92px 66px;
+  animation: po-mascot-wave 0.9s ease-in-out infinite alternate;
+}
+
+/* ป้ายคำพูดเหนือหัว mascot — กรอบใหญ่อ่านง่าย ขึ้นบรรทัดใหม่พอดี ("PO จ๋าาา" /
+ * "ดึง Task ให้หน่อยจ้า! 👋") กรอบม่วงอิงแบรนด์ + พื้น/ตัวหนังสือตามธีม dark/light */
+.po-mascot-bubble {
+  position: relative;
+  max-width: 250px;
+  margin-bottom: 8px;
+  padding: 12px 18px;
+  border-radius: 16px;
+  background: var(--bg-secondary);
+  border: 1.5px solid #7B68EE;
+  color: var(--text-primary);
+  font-size: 1.05rem;
+  font-weight: 700;
+  line-height: 1.55;
+  text-align: center;
+  white-space: normal;
+  box-shadow: 0 6px 22px rgba(123, 104, 238, 0.28);
+}
+
+/* หางป้ายชี้ลงไปหาหัวมอนสเตอร์ */
+.po-mascot-bubble::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -7px;
+  width: 12px;
+  height: 12px;
+  background: var(--bg-secondary);
+  border-right: 1.5px solid #7B68EE;
+  border-bottom: 1.5px solid #7B68EE;
+  transform: translateX(-50%) rotate(45deg);
+}
+
+/* แสดง 5 วิ (โผล่ ~0.5 วิ) · ซ่อน 5 วิ (ถอย ~0.5 วิ) วนซ้ำ */
+@keyframes po-mascot-cycle {
+  0% { transform: translateY(120%); opacity: 0; }
+  5% { transform: translateY(0); opacity: 1; }
+  50% { transform: translateY(0); opacity: 1; }
+  55% { transform: translateY(120%); opacity: 0; }
+  100% { transform: translateY(120%); opacity: 0; }
+}
+
+@keyframes po-mascot-wave {
+  from { transform: rotate(-12deg); }
+  to { transform: rotate(14deg); }
+}
+
+/* Reduced motion — ไม่เลื่อนขึ้นลง ไม่โบกแขน เหลือเฟดเข้า/ออกตามจังหวะเดิม */
+@keyframes po-mascot-cycle-fade {
+  0%, 5% { opacity: 0; }
+  10%, 50% { opacity: 1; }
+  55%, 100% { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .po-mascot.on {
+    animation-name: po-mascot-cycle-fade;
+  }
+  .po-mascot-arm {
+    animation: none;
+  }
+}
+
+/* Mobile — ย่อพอดีจอเล็กแต่ยังใหญ่กว่าเดิม + ไม่ล้นแนวนอน (fixed ไม่กระทบ layout) */
+@media (max-width: 640px) {
+  .po-mascot {
+    left: 8px;
+    bottom: clamp(96px, 20vh, 170px);
+  }
+  .po-mascot-body {
+    width: 96px;
+    height: 96px;
+  }
+  .po-mascot-bubble {
+    max-width: 205px;
+    padding: 10px 14px;
+    font-size: 0.9rem;
+    border-radius: 14px;
+  }
+}
+
 .clickup-input {
   flex: 1;
   min-width: 200px;
@@ -1579,24 +1768,32 @@ button.task-history-po.active {
 }
 
 /* ===== Toast ===== */
+/* กึ่งกลางจอ (ใต้แถวปุ่ม Reveal / เหนือคอลัมน์ PO บนจอทั่วไป) — เดิมอยู่ bottom:24px
+ * จมโดนแถบล่าง (Wheel/React/Sound/Chat สูง ~77px) บังจนอ่านไม่ออก · fixed = เห็นชัด
+ * แม้เลื่อนหน้าจอ · pop ขึ้นจากใต้จุดกึ่งกลางเล็กน้อย + เฟด */
 .toast {
   position: fixed;
-  bottom: 24px;
+  top: 50%;
   left: 50%;
-  transform: translateX(-50%) translateY(100px);
+  transform: translate(-50%, calc(-50% + 40px));
+  opacity: 0;
   background: var(--bg-secondary);
   color: var(--text-primary);
   padding: 14px 28px;
   border-radius: var(--radius-sm);
-  font-size: 0.9rem;
+  font-size: 0.95rem;
   font-weight: 600;
+  text-align: center;
+  max-width: min(92vw, 520px);
+  white-space: normal;
   z-index: 1000;
-  transition: transform 0.3s ease;
+  transition: transform 0.3s ease, opacity 0.3s ease;
   border: 1px solid var(--accent);
   box-shadow: 0 8px 32px var(--shadow), 0 0 20px var(--accent-glow);
 }
 .toast.show {
-  transform: translateX(-50%) translateY(0);
+  transform: translate(-50%, -50%);
+  opacity: 1;
 }
 .toast.hidden {
   display: none;
@@ -5203,7 +5400,7 @@ button.task-history-po.active {
 }
 
 .last-voter-label {
-  font-size: 0.7rem;
+  font-size: 0.85rem; /* อ่านชัดขึ้น (เดิม 0.7rem เล็กไป) — มือถือย่อตามด้านล่าง */
   font-weight: 700;
   color: var(--warning);
   white-space: nowrap;
@@ -5254,7 +5451,7 @@ button.task-history-po.active {
 /* Mobile — ย่อขนาดแถบเตือนให้พอดีจอเล็ก */
 @media (max-width: 640px) {
   .last-voter-label {
-    font-size: 0.62rem;
+    font-size: 0.74rem;
   }
   .task-required-reminder {
     font-size: 0.8rem;

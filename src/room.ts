@@ -32,6 +32,7 @@ import { getMemberById, getMemberIdByName } from "./members";
 import { cancelUnlockTimer, resetPresenceTracking, updateUI } from "./voting";
 import { clearAllWheelCache, destroyWheel, initWheelManual, resetWheelRoomOnLeave } from "./wheel";
 import { destroyPermissionSession, initPermissionSession, onPermissionsChanged, can } from "./permissions/session";
+import { resetClickUpAttention } from "./clickup";
 import { rerenderFromLastRoomData } from "./voting";
 
 let roomListenerRef: ReturnType<typeof ref> | null = null;
@@ -471,6 +472,9 @@ export function handleLeave(skipMessage = false): void {
   document.getElementById("task-history-modal")?.remove();
   document.getElementById("save-splash")?.remove();
   document.getElementById("confirm-modal")?.remove();
+  // หยุด pulse+bounce โลโก้ ClickUp + ทิ้ง snapshot เตือน task ของห้องเก่า —
+  // กัน animation/snapshot ค้างตามไปห้องถัดไป (ห้องใหม่ตั้งค่าใหม่จาก room tick แรก)
+  resetClickUpAttention();
   if (state.isSuperAdmin) destroySuperAdminPanel();
   destroyPermissionSession(); // ถอน listener สิทธิ์ — กัน permission ห้องเก่าปนมาห้องใหม่
   unsubPermissions?.(); // (destroyPermissionSession emit อยู่แล้ว — ถอน subscription ให้เรียบร้อย)
