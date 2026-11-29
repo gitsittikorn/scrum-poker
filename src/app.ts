@@ -79,13 +79,37 @@ import { initMembersListener, onMembersChanged, getAllMembers, getMemberIdByName
 import {
   initCustomRoomsListener,
   initRoomLocksListener,
+  initRoomOrderListener,
   onCustomRoomsChanged,
+  onRoomOrderChanged,
   getCustomRooms,
+  orderManagedRooms,
   isRealNameRoom,
   syncRoomSelect,
 } from "./customRooms";
 import { can } from "./permissions/session";
 import type { MemberRole } from "./types";
+
+/** เรียง option ใน dropdown หน้าแรกตามลำดับห้องที่ super admin ลากจัดไว้
+ *  (settings/roomOrder) — placeholder อยู่บนสุด · option Admin อยู่ท้ายสุดเหมือนเดิม
+ *  ห้องที่ยังไม่อยู่ในลำดับ (ห้องใหม่/ยังไม่เคยจัด) ต่อท้ายตามลำดับเดิม */
+function reorderRoomSelectOptions(): void {
+  const select = roomSelect;
+  const prev = select.value;
+  const placeholder = select.querySelector('option[value=""]');
+  const adminOpt = select.querySelector("#admin-room-option");
+  const rooms = Array.from(select.querySelectorAll("option")).filter(
+    (o) => o !== placeholder && o !== adminOpt,
+  );
+  const ordered = orderManagedRooms(rooms.map((o) => ({ code: o.value, opt: o }))).map(
+    (r) => r.opt,
+  );
+  // ประกอบใหม่: placeholder → ห้องตามลำดับ → Admin (ซ่อน)
+  if (placeholder) select.appendChild(placeholder);
+  for (const opt of ordered) select.appendChild(opt);
+  if (adminOpt) select.appendChild(adminOpt);
+  select.value = prev && [...select.options].some((o) => o.value === prev) ? prev : "";
+}
 
 /** Banner รูปประจำห้องที่หน้าแรก — แสดงตอนเลือกห้องใน dropdown (ห้องไม่อยู่ในลิสต์ = ไม่แสดง) */
 const ROOM_BANNERS: Record<string, string> = {
@@ -155,11 +179,18 @@ function init(): void {
   initCustomRoomsListener();
   // สถานะล็อคห้อง (settings/roomLocks) — ใช้กันตอน join + แสดงใน back-office
   initRoomLocksListener();
+  // ลำดับห้อง (settings/roomOrder — ลากสลับใน back-office) — เรียง dropdown หน้าแรกตาม
+  initRoomOrderListener();
   onCustomRoomsChanged(() => {
     syncRoomSelect(roomSelect, getCustomRooms());
+    reorderRoomSelectOptions();
     refreshRealNameOptions(); // ห้องใหม่อาจเป็นแบบบังคับเลือกชื่อ
   });
+  onRoomOrderChanged(() => {
+    reorderRoomSelectOptions();
+  });
   syncRoomSelect(roomSelect, getCustomRooms()); // cache ทันทีตอนโหลด (ก่อน snapshot มา)
+  reorderRoomSelectOptions();
   // Show admin room/role options if saved username is super admin
   if (usernameInput.value.trim() === SUPER_ADMIN_NAME) {
     adminRoomOption.style.display = "";

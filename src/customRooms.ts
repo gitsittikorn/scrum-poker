@@ -292,6 +292,91 @@ export async function setRoomLock(code: string, locked: boolean): Promise<void> 
   }
 }
 
+// ── ลำดับห้อง (settings/roomOrder = [code, ...] — ลากสลับใน sidebar back-office) ──
+
+const ROOM_ORDER_PATH = "settings/roomOrder";
+
+let orderCache: string[] = [];
+let orderListenerRef: ReturnType<typeof ref> | null = null;
+let orderRetryTimer: ReturnType<typeof setTimeout> | null = null;
+let orderRetryCount = 0;
+const orderSubscribers = new Set<() => void>();
+
+/** เริ่มฟัง settings/roomOrder (คู่กับ listener อื่น — เรียกตอน app init) */
+export function initRoomOrderListener(): void {
+  if (orderListenerRef || orderRetryTimer) return;
+  attachOrder();
+}
+
+function attachOrder(): void {
+  orderListenerRef = ref(db, ROOM_ORDER_PATH);
+  onValue(
+    orderListenerRef,
+    (snap) => {
+      const raw = snap.val();
+      orderCache =
+        Array.isArray(raw) && raw.every((c) => typeof c === "string") ? (raw as string[]) : [];
+      orderRetryCount = 0;
+      for (const cb of orderSubscribers) cb();
+    },
+    (err) => {
+      console.error("[RoomOrder] Listener error:", err);
+      scheduleOrderRetry();
+    },
+  );
+}
+
+function scheduleOrderRetry(): void {
+  if (orderRetryTimer) return;
+  if (orderListenerRef) {
+    off(orderListenerRef);
+    orderListenerRef = null;
+  }
+  const delay = Math.min(1000 * 2 ** orderRetryCount, 15000);
+  orderRetryCount++;
+  orderRetryTimer = setTimeout(() => {
+    orderRetryTimer = null;
+    attachOrder();
+  }, delay);
+}
+
+/** สมัครรับ event ตอนลำดับห้องเปลี่ยน */
+export function onRoomOrderChanged(cb: () => void): () => void {
+  orderSubscribers.add(cb);
+  return () => orderSubscribers.delete(cb);
+}
+
+/** ลำดับห้องที่เก็บอยู่ (สำเนา) */
+export function getRoomOrder(): string[] {
+  return [...orderCache];
+}
+
+/** บันทึกลำดับห้อง (array ของ code ทุกห้องตามลำดับที่ต้องการ) */
+export async function saveRoomOrder(codes: string[]): Promise<void> {
+  try {
+    await set(ref(db, ROOM_ORDER_PATH), codes);
+    showToast("↕️ บันทึกลำดับห้องแล้ว");
+  } catch (e) {
+    console.error("[RoomOrder] Save error:", e);
+    showToast("❌ บันทึกลำดับห้องไม่สำเร็จ");
+  }
+}
+
+/** เรียงห้องตามลำดับที่เก็บ — ห้องที่ไม่อยู่ในลำดับ (ห้องใหม่/ยังไม่เคยจัด) ต่อท้าย
+ *  ตามลำดับเดิม (sort เสถียร) — ใช้ทั้ง sidebar, dropdown หน้าแรก, Room Selector */
+export function orderManagedRooms<T extends { code: string }>(rooms: T[]): T[] {
+  if (orderCache.length === 0) return rooms;
+  const idx = new Map(orderCache.map((c, i) => [c, i]));
+  return [...rooms].sort((a, b) => {
+    const ia = idx.get(a.code);
+    const ib = idx.get(b.code);
+    if (ia === undefined && ib === undefined) return 0;
+    if (ia === undefined) return 1;
+    if (ib === undefined) return -1;
+    return ia - ib;
+  });
+}
+
 /**
  * เติม/ถอด option ของห้อง custom ใน <select> ห้อง (หน้าแรก) — ไม่แตะ option เดิม
  * (รวม #admin-room-option ที่ซ่อน/แสดงตามชื่อผู้ใช้) และคงการเลือกปัจจุบันไว้

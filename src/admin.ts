@@ -24,8 +24,11 @@ import {
   deleteCustomRoom,
   setRoomLock,
   isRoomLocked,
+  saveRoomOrder,
+  orderManagedRooms,
   onCustomRoomsChanged,
   onRoomLocksChanged,
+  onRoomOrderChanged,
   type CustomRoom,
 } from "./customRooms";
 import { state } from "./state";
@@ -82,6 +85,7 @@ let unsubscribeMembers: (() => void) | null = null;
 let unsubscribeProfiles: (() => void) | null = null;
 let unsubscribeCustomRooms: (() => void) | null = null;
 let unsubscribeRoomLocks: (() => void) | null = null;
+let unsubscribeRoomOrder: (() => void) | null = null;
 let permissionsListenerRef: ReturnType<typeof ref> | null = null;
 let featuresListenerRef: ReturnType<typeof ref> | null = null;
 let autoUnlockListenerRef: ReturnType<typeof ref> | null = null;
@@ -132,6 +136,12 @@ export function initSuperAdminPanel(): void {
       if (roomsTabActive) renderRoomManagerList();
     });
   }
+  // ลำดับห้องเปลี่ยน (ลากวางจากเครื่องไหนก็ได้) → เรียงเมนู sidebar ใหม่
+  if (!unsubscribeRoomOrder) {
+    unsubscribeRoomOrder = onRoomOrderChanged(() => {
+      renderRoomTabs();
+    });
+  }
   // Default to first room
   if (MANAGED_ROOMS.length > 0) {
     selectRoom(MANAGED_ROOMS[0].code);
@@ -174,6 +184,10 @@ export function destroySuperAdminPanel(): void {
     unsubscribeRoomLocks();
     unsubscribeRoomLocks = null;
   }
+  if (unsubscribeRoomOrder) {
+    unsubscribeRoomOrder();
+    unsubscribeRoomOrder = null;
+  }
   if (permissionsListenerRef) {
     off(permissionsListenerRef);
     permissionsListenerRef = null;
@@ -213,6 +227,62 @@ function navItem(roomCode: string, icon: string, label: string, onClick: () => v
   return btn;
 }
 
+// ── Drag & drop จัดลำดับห้องใน sidebar (บันทึกที่ settings/roomOrder) ─────
+
+let dragRoomCode: string | null = null;
+
+/** ทำให้รายการห้องใน sidebar ลากสลับลำดับได้ — วางเหนือ/ใต้ตามครึ่งของปุ่มเป้าหมาย */
+function makeRoomNavItemDraggable(btn: HTMLButtonElement, code: string): void {
+  btn.draggable = true;
+  btn.addEventListener("dragstart", (e) => {
+    dragRoomCode = code;
+    btn.classList.add("dragging");
+    if (e.dataTransfer) {
+      e.dataTransfer.setData("text/plain", code);
+      e.dataTransfer.effectAllowed = "move";
+    }
+  });
+  btn.addEventListener("dragend", () => {
+    dragRoomCode = null;
+    btn.classList.remove("dragging");
+    clearDropIndicators();
+  });
+  btn.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    if (!dragRoomCode || dragRoomCode === code) return;
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+    const r = btn.getBoundingClientRect();
+    const before = e.clientY < r.top + r.height / 2;
+    btn.classList.toggle("drop-above", before);
+    btn.classList.toggle("drop-below", !before);
+  });
+  btn.addEventListener("dragleave", () => {
+    btn.classList.remove("drop-above", "drop-below");
+  });
+  btn.addEventListener("drop", (e) => {
+    e.preventDefault();
+    const before = btn.classList.contains("drop-above");
+    btn.classList.remove("drop-above", "drop-below");
+    const dragged = dragRoomCode;
+    dragRoomCode = null;
+    if (!dragged || dragged === code) return;
+    // คำนวณลำดับใหม่จากรายการห้องปัจจุบันแล้วบันทึกทั้งชุด
+    const codes = orderManagedRooms(allManagedRooms()).map((r) => r.code);
+    const from = codes.indexOf(dragged);
+    if (from >= 0) codes.splice(from, 1);
+    const to = codes.indexOf(code);
+    if (to < 0) codes.push(dragged);
+    else codes.splice(before ? to : to + 1, 0, dragged);
+    void saveRoomOrder(codes);
+  });
+}
+
+function clearDropIndicators(): void {
+  superAdminRoomTabs
+    .querySelectorAll(".drop-above, .drop-below")
+    .forEach((el) => el.classList.remove("drop-above", "drop-below"));
+}
+
 /** Render เมนู sidebar — แบ่ง section: จัดการ / ฟีเจอร์ห้อง (ห้องเดิม + custom) / เครื่องมือ */
 function renderRoomTabs(): void {
   const active = activeNav;
@@ -221,9 +291,11 @@ function renderRoomTabs(): void {
   superAdminRoomTabs.appendChild(navItem(MEMBER_TAB, "👥", "สมาชิก", () => selectMemberTab()));
   superAdminRoomTabs.appendChild(navItem(ROOMS_TAB, "🏢", "ห้อง", () => selectRoomsTab()));
   superAdminRoomTabs.appendChild(navSection("ฟีเจอร์ห้อง"));
-  for (const room of allManagedRooms()) {
+  for (const room of orderManagedRooms(allManagedRooms())) {
     // ไม่ใส่ไอคอนหน้าชื่อห้อง (แสดงแค่ชื่อห้อง — ico ว่างไว้ให้ label ต่อบรรทัดเดียวกัน)
-    superAdminRoomTabs.appendChild(navItem(room.code, "", room.label, () => selectRoom(room.code)));
+    const btn = navItem(room.code, "", room.label, () => selectRoom(room.code));
+    makeRoomNavItemDraggable(btn, room.code);
+    superAdminRoomTabs.appendChild(btn);
   }
   superAdminRoomTabs.appendChild(navSection("เครื่องมือ"));
   superAdminRoomTabs.appendChild(navItem(QA_TOOL_TAB, "🧪", "Encrypt Tool", () => selectQaTool()));

@@ -1717,6 +1717,19 @@ button.task-history-po.active {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* ลากสลับลำดับห้องใน sidebar */
+.admin-nav-item[draggable="true"] {
+  cursor: grab;
+}
+.admin-nav-item.dragging {
+  opacity: 0.4;
+}
+.admin-nav-item.drop-above {
+  box-shadow: inset 0 3px 0 0 var(--accent);
+}
+.admin-nav-item.drop-below {
+  box-shadow: inset 0 -3px 0 0 var(--accent);
+}
 .admin-content {
   flex: 1;
   min-width: 0;
