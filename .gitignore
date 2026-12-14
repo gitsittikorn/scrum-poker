@@ -19,3 +19,4 @@ backend/serviceAccountKey.json
 # ยกเว้นไฟล์ตัวอย่างที่ตั้งใจ commit
 backend/.env.*
 !backend/.env.example
+coupon-uat/tools/backup/

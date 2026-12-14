@@ -50,6 +50,11 @@
 - `pnpm test:e2e:perms` — Playwright E2E ระบบสิทธิ์ (✅ รันผ่าน 2026-11-28 · เขียน `admin/memberPermissions` จริงในห้องทดสอบ + self-cleaning · ถ้า port 5173 ถูกยึด: รัน dev ที่ 5174 แล้วส่ง `E2E_BASE_URL=http://localhost:5174`)
 - `firebase deploy` — deploy to Firebase Hosting (prod)
 
+## Coupon UAT assets (coupon-uat/)
+- `references/UAT คูปองส่วนลด TA(BOTH).xlsx` — ต้นฉบับสูตร/เคส UAT (3 ชีต: Coupon UAT · คู่มือคำนวณส่วนลด · **coupon automate** = ข้อมูล E2E 46 เคส แบ่งเป็น E2E-01–25 เคส UAT เดิม + E2E-26–42 เคส automation (validation/ขอบเป๊ะ/Min-Max/สัดส่วน 0/หารศูนย์/rounding) + UI-1–4 กติกาล็อก-ซ่อนฟิลด์ — หัวคอลัมน์ใส่ id ฟิลด์ฟอร์มจริง เช่น `[coupon-p1-premium]`)
+- `references/coupon automate.xlsx` — mini 1 ชีต (สูตร+สี+freeze) สำหรับ import เข้า Google Sheets · `references/coupon automate.csv` — เวอร์ชัน fallback (สูตรเป็น "=..." แต่ไม่มีสี)
+- `tools/gen-coupon-automate.mjs` — generator สร้างทั้ง 3 ไฟล์: ชีต "coupon automate" ใน xlsx หลัก (backup อัตโนมัติที่ `tools/backup/` + กันรันซ้ำ — รันซ้ำต้อง restore จาก backup ก่อน) + mini xlsx + CSV · **คอลัมน์ A–AS = โครง/สูตร/style id เดียวกับชีต Coupon UAT 1:1** (สูตรยกจาก master row 5 รวมแพตช์ Min Purchase 2026-10-27, cached values จาก engine, สีจาก styles เดิม, เว้นแถวว่างคั่น 8 กลุ่มเคส) · AT = หมายเหตุ E2E/UI assertion · sanity เทียบ 25 เคส UAT กับ Excel ก่อนเขียนทุกครั้ง · แก้/เพิ่มเคส: แก้ array `EXTRA` / `UI_RULES` / `GROUPS` แล้วรัน `node gen-coupon-automate.mjs` ใน `tools/`
+
 ## Backend (ClickUp proxy — backend/)
 - Express thin proxy: local `cd backend && node server.js` (:3000) · prod = Firebase Cloud Function `api` (asia-southeast1)
 - Setup: `pnpm install` ที่ root ครั้งเดียว — backend เป็น workspace package (ดู `pnpm-workspace.yaml` → `packages: [backend]`)
